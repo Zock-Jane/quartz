@@ -1,5 +1,25 @@
 # @jackyzha0/quartz
 
+## 5.6.0
+
+### Minor Changes
+
+- 5baf896: Larger sites build much faster: the HTML pages (and the bodies of virtual pages such as bases and canvases) are rendered in worker threads, the same threads that parsed the content. Each thread gets the parsed site in shared memory and decodes a page only when it needs it. On a 1,220-page test site, rendering took 14.6 s instead of 23.6 s, and parsing gets faster too (smaller batches, and Node's compile cache now kept in `quartz/.quartz-cache/`, where it survives between builds). Sites under about 300 pages, and builds with `--concurrency 1`, render in the main thread as before.
+
+### Patch Changes
+
+- c6a2651: Analytics: Matomo no longer counts the first page twice, and Tinylytics uses its current script, which counts navigations itself, instead of the legacy embed plus Quartz's own navigation handler.
+- 304d5e1: At exactly 1200px wide, the page no longer mixes the tablet and desktop layouts (the tablet grid with the right sidebar as a desktop column), and at exactly 800px only the mobile layout applies (#2766). The layout queries shared their boundary widths: now mobile is up to 800px, tablet from 801px up to 1200px, and desktop from 1201px.
+- 1f61c91: Builds are a little faster: Quartz keeps the compiled code of the build, its plugins and its worker threads in Node's compile cache, so later builds don't compile them again. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn it off, or `NODE_COMPILE_CACHE` to choose where it is kept.
+- 2905f48: `quartz build --concurrency` now shares the files out over all its threads. Files went to workers in fixed batches of 128, so on a site with fewer files than that one worker parsed everything while the others only started up, and a higher `--concurrency` made the build slower. Quartz also no longer starts more threads than there are CPU cores or files.
+- edecfb5: Builds start their worker threads earlier: the CLI starts them while the main thread is still loading the configuration and plugins, instead of after. Each worker needs about 0.6 s to load them, so builds that use worker threads finish 0.3–0.6 s sooner (the docs: 4.2 s → 3.9 s).
+- ac931c1: Rendering in worker threads uses less memory: without `--concurrency`, Quartz starts at most 8 threads (a 3,000-page site peaked at 4.8 GB instead of 6.3 GB on 16 cores, in the same time), and a thread drops a page's content once the page is written.
+- b7d5e0e: Smaller sites now parse in worker threads too: without `--concurrency`, Quartz starts one thread per 10 files, up to 8, and parses sites with fewer than 25 files in the main thread. It used one thread per 128 files, up to 4, so a site with fewer than 192 files parsed on one thread. The 122-page docs now build in 5.2 s instead of 6.9 s.
+- 6c26b3e: SPA navigation no longer removes elements that a browser extension or another script added to the page's `<head>`: only the head elements Quartz rendered are replaced (#2770).
+- e95bdef: Builds of the same content give the same pages again: the content folder's files were read in a different order on each build (globby reads folders concurrently), so backlinks came out in a different order, and a base view with a `limit` and no sort could list different notes, which also changed whose backlinks showed the base. Quartz now sorts the files it finds.
+- 5f9b0ea: Social images are made faster: Quartz sizes Node's thread pool, which runs sharp's image work, to the number of CPU cores (at least 4, libuv's default) instead of 4. Set `UV_THREADPOOL_SIZE` yourself to choose another size.
+- e7db94d: Sites with many bases or canvases build faster: when the bodies of pages that stand for files are rendered in worker threads, the workers also serialize them to HTML, which the main thread used to do before running the transformers' `virtualPageHtmlPlugins` (1 s of 2.5 s on a 1,220-page test site with 20 large bases).
+
 ## 5.5.0
 
 ### Minor Changes
