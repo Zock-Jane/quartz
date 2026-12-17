@@ -11,6 +11,7 @@ import {
 import {
   FullSlug,
   RelativeURL,
+  pathToRoot,
   getSlugOptions,
   joinSegments,
   normalizeHastElement,
@@ -461,6 +462,26 @@ export function renderPage(
       <body data-slug={slug} data-basepath={basePath}>
         {frame.css && <style dangerouslySetInnerHTML={{ __html: frame.css }} />}
         <div id="quartz-root" class="page" data-frame={frame.name}>
+          {slug !== "404" && (
+            <nav aria-label="知识地图" style="text-align:right;padding:0.6rem 1rem">
+              <a href={pathToRoot(slug) + "/map.html"} data-router-ignore="">
+                知识地图 ↗
+              </a>
+              {!componentData.fileData.unlisted &&
+                !componentData.fileData.encrypted &&
+                Array.isArray(componentData.fileData.frontmatter?.knowledgeIds) &&
+                componentData.fileData.frontmatter.knowledgeIds.map((id: string) => (
+                  <a
+                    key={id}
+                    style="margin-left:1rem"
+                    data-router-ignore=""
+                    href={pathToRoot(slug) + "/map.html#" + encodeURIComponent(id)}
+                  >
+                    {id}
+                  </a>
+                ))}
+            </nav>
+          )}
           <Body {...componentData}>
             {[
               frame.render({

@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>知识地图 · Quartz</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f6f8;
+      color: #182f42;
+      font:
+        15px/1.6 system-ui,
+        "Noto Sans CJK SC",
+        sans-serif;
+    }
+    main {
+      max-width: 1500px;
+      margin: auto;
+      padding: 26px 4vw;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 30px;
+      letter-spacing: 1px;
+    }
+    h2 {
+      font-size: 20px;
+    }
+    h3 {
+      font-size: 16px;
+      margin: 13px 0 6px;
+    }
+    small,
+    #status,
+    .muted {
+      color: #536779;
+      font-size: 13px;
+    }
+    button,
+    input,
+    select,
+    .action {
+      border: 1px solid #cbd5dd;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      border-radius: 8px;
+      padding: 7px 12px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    button,
+    .action,
+    summary {
+      cursor: pointer;
+    }
+    button:hover,
+    .action:hover {
+      border-color: #157365;
+      color: #106659;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    button[aria-pressed="true"],
+    .primary {
+      background: #11675e;
+      color: white;
+      border-color: #11675e;
+    }
+    a {
+      color: #146b66;
+    }
+    button,
+    a,
+    p,
+    summary,
+    div {
+      overflow-wrap: anywhere;
+    }
+    button {
+      text-align: left;
+    }
+    input[type="number"] {
+      width: 85px;
+    }
+    header,
+    nav,
+    .row,
+    .tools {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    header,
+    .tools {
+      justify-content: space-between;
+    }
+    header {
+      padding-bottom: 18px;
+    }
+    nav {
+      gap: 16px;
+      border-bottom: 1px solid #cbd5dd;
+      margin-bottom: 16px;
+    }
+    nav button {
+      padding: 12px 6px;
+      background: none;
+      border: none;
+      border-radius: 0;
+      border-bottom: 3px solid transparent;
+    }
+    nav button[aria-pressed="true"] {
+      color: #11675e;
+      background: none;
+      font-weight: bold;
+    }
+    section,
+    aside,
+    details.settings {
+      background: white;
+      border: 1px solid #d8e0e5;
+      border-radius: 14px;
+      padding: 18px;
+      min-width: 0;
+    }
+    aside {
+      align-self: start;
+      max-height: 80vh;
+      overflow: auto;
+      position: sticky;
+      top: 12px;
+    }
+    #workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(275px, 27%);
+      gap: 16px;
+      margin-top: 15px;
+    }
+    #filters {
+      margin-bottom: 14px;
+      gap: 12px;
+    }
+    #query {
+      flex: 1;
+      min-width: 180px;
+    }
+    #results {
+      max-height: 260px;
+      overflow: auto;
+    }
+    #results:not(:empty) {
+      background: white;
+      padding: 10px;
+      border-radius: 10px;
+      margin: 8px 0;
+    }
+    .item {
+      display: block;
+      width: 100%;
+      margin: 6px 0;
+    }
+    .item small {
+      display: block;
+    }
+    .chip {
+      padding: 4px 9px;
+      font-size: 14px;
+    }
+    #canvas {
+      margin: 16px 0;
+      overflow: auto;
+      max-height: 68vh;
+      background:
+        radial-gradient(#d7e1ea 0.8px, transparent 0.8px) 0 0/16px 16px,
+        #f7fafb;
+      border-radius: 10px;
+      min-height: 320px;
+    }
+    svg {
+      display: block;
+      margin: auto;
+    }
+    svg text {
+      font: 15px system-ui;
+      fill: #182f42;
+      text-anchor: middle;
+    }
+    svg g[role] {
+      cursor: pointer;
+    }
+    svg g[role]:hover rect,
+    svg g[role]:focus rect {
+      stroke-width: 3;
+    }
+    .empty {
+      text-align: center;
+      padding: 62px 12px;
+      max-width: 520px;
+      margin: auto;
+    }
+    .empty h2 {
+      margin: 12px 0 6px;
+    }
+    .empty p {
+      color: #536779;
+    }
+    .empty svg {
+      width: 136px;
+    }
+    #detail p,
+    #detail details {
+      margin: 8px 0;
+      white-space: pre-wrap;
+    }
+    #detail a {
+      display: block;
+    }
+    #notice {
+      color: #994213;
+    }
+    #output {
+      max-height: 52vh;
+      overflow: auto;
+    }
+    .settings {
+      margin-top: 16px;
+    }
+    summary {
+      color: #16665c;
+      font-weight: 600;
+    }
+    .settings .row {
+      margin-top: 12px;
+    }
+    code {
+      background: #edf3f3;
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid #3587c0;
+    }
+    #choices {
+      margin: 8px 0;
+    }
+    .tools small {
+      flex: 1;
+    }
+    label {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .line {
+      border-bottom: 1px solid #e9edf1;
+      padding: 8px 0;
+    }
+    .line:last-child {
+      border: 0;
+    }
+    #detail h2 {
+      margin: 8px 0;
+    }
+    .legend {
+      color: #146b66;
+      font-weight: 600;
+    }
+    @media (max-width: 900px) {
+      #workspace {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        position: static;
+        max-height: none;
+      }
+      main {
+        padding: 16px 3vw;
+      }
+      section,
+      aside {
+        padding: 12px;
+      }
+      nav {
+        gap: 5px;
+      }
+      nav button {
+        font-size: 14px;
+      }
+      #canvas {
+        min-height: 240px;
+      }
+      .empty {
+        padding: 34px 12px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <small>QUARTZ　 /　学习与研究</small>
+        <h1>知识地图</h1>
+      </div>
+      <div class="row">
+        <span id="status"></span><button id="load">临时加载数据</button
+        ><input hidden type="file" id="files" accept=".json" multiple />
+      </div>
+    </header>
+    <nav id="tabs" aria-label="地图视图"></nav>
+    <div class="row">
+      <input
+        type="search"
+        id="query"
+        placeholder="搜索名称、别名或 ID"
+        aria-label="搜索知识库"
+      /><select id="type" aria-label="实体类型"></select
+      ><button id="back">返回上一步</button><button id="reset">重置视野</button>
+    </div>
+    <div id="results" aria-live="polite"></div>
+    <div id="choices" class="row"></div>
+    <div id="notice" role="alert"></div>
+    <div id="workspace">
+      <section>
+        <div id="filters" class="row"></div>
+        <div class="tools">
+          <h2 id="heading"></h2>
+          <small id="hint"></small><button id="minus" aria-label="缩小">−</button
+          ><button id="zoom">100%</button><button id="plus" aria-label="放大">+</button>
+        </div>
+        <div id="canvas"></div>
+        <div id="output"></div>
+      </section>
+      <aside id="detail"></aside>
+    </div>
+    <details class="settings">
+      <summary>数据与个人进度</summary>
+      <p>
+        临时加载时选择全部七份 JSON，或选择导出的
+        knowledgeIndex.json。数据仅在当前页面使用，刷新恢复本站内容。请只加载可公开的资料。
+      </p>
+      <div class="row">
+        <button id="export">导出进度</button><button id="import">导入进度</button
+        ><input type="file" id="progress" hidden accept=".json" /><small id="storage"></small>
+      </div>
+    </details>
+  </main>
+  <script type="application/json" id="index">
+    <!--DATA-->
+  </script>
+  <script>
+    <!--APP-->
+  </script>
+</html>

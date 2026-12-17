@@ -614,7 +614,7 @@ export async function handleBuild(argv) {
     )
   } else {
     await build(clientRefresh)
-    ctx.dispose()
+    if (!argv.watch) ctx.dispose()
   }
 
   if (argv.watch) {

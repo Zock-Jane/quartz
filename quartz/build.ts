@@ -8,6 +8,7 @@ import { GlobbyFilterFunction, isGitIgnored } from "globby"
 import { styleText } from "util"
 import { parseMarkdown } from "./processors/parse"
 import { filterContent } from "./processors/filter"
+import { mapInputs, writeMap } from "./knowledge"
 import { emitContent } from "./processors/emit"
 import { closeBuildPool } from "./util/workerPool"
 import cfg from "../quartz"
@@ -208,6 +209,7 @@ async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
 
   try {
     await emitContent(ctx, filteredContent)
+    await writeMap(ctx, filteredContent)
   } finally {
     // the worker threads parsing and rendering shared (util/workerPool.ts)
     await closeBuildPool()
@@ -301,6 +303,12 @@ async function startWatching(
     }, 100)
   }
 
+  const mapWatcher = chokidar.watch(mapInputs, {
+    ignoreInitial: true,
+    awaitWriteFinish: { stabilityThreshold: 250 },
+  })
+  mapWatcher.on("all", scheduleRebuild)
+
   const recordChange = (fp: string, type: ChangeEvent["type"]) => {
     const relativePath = toPosixPath(
       path.isAbsolute(fp) ? path.relative(contentRoot, fp) : fp,
@@ -373,6 +381,7 @@ async function startWatching(
 
   return async () => {
     if (discoveryTimer) clearInterval(discoveryTimer)
+    await mapWatcher.close()
     await watcher.close()
   }
 }
@@ -549,6 +558,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       }
     }
 
+    await writeMap(ctx, processedFiles)
     console.log(
       `Emitted ${emittedFiles} files to \`${argv.output}\` in ${perf.timeSince("rebuild")}`,
     )
