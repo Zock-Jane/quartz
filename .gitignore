@@ -12,3 +12,13 @@ replit.nix
 .quartz/
 quartz/cli/tui/dist/
 .turbo/
+
+# Local knowledge inputs and generated copies
+/ai-map/data/
+/content/
+/quartz-data/
+/site/
+/progress/
+learning-progress*.json
+knowledgeIndex.json
+map.html

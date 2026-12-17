@@ -112,7 +112,7 @@ yargs(hideBin(process.argv))
       await handleRestore(argv)
     },
   )
-  .command("sync", "Sync your Quartz to and from GitHub.", SyncArgv, async (argv) => {
+  .command("sync", "Disabled in this fork to keep local data out of Git.", SyncArgv, async (argv) => {
     await handleSync(argv)
   })
   .command("build", "Build Quartz into a bundle of static HTML files", BuildArgv, async (argv) => {

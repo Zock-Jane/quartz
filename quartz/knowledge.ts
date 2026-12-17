@@ -5,11 +5,9 @@ import { indexGraph, tables, type Collections, type Article } from "../ai-map/gr
 import type { BuildCtx } from "./util/ctx"
 import type { ProcessedContent } from "./plugins/vfile"
 
-export const mapInputs = [
-  ...tables.map((t) => "ai-map/data/" + t + ".json"),
-  "ai-map/map/page.html",
-  "ai-map/map/app.js",
-]
+import { dataFiles } from "./localData"
+
+export const mapInputs = [...dataFiles, "ai-map/map/page.html", "ai-map/map/app.js"]
 
 export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
   const reserved = ["map.html", "static/knowledgeIndex.json"]
@@ -32,8 +30,8 @@ export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
     })
   }
   const data = {} as Collections
-  for (const table of tables) {
-    const name = "ai-map/data/" + table + ".json"
+  for (const [i, table] of tables.entries()) {
+    const name = dataFiles[i]
     try {
       data[table] = JSON.parse(await fs.readFile(name, "utf8"))
     } catch (err) {

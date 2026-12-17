@@ -1,3 +1,9 @@
+import os from "node:os"
+import path from "node:path"
+
+const dataRoot =
+  process.env.QUARTZ_DATA_DIR ?? path.join(os.homedir(), "Documents/personal/quartz-data")
+
 export const CommonArgv = {
   directory: {
     string: true,
@@ -76,6 +82,7 @@ export const SyncArgv = {
 
 export const BuildArgv = {
   ...CommonArgv,
+  directory: { ...CommonArgv.directory, default: path.join(dataRoot, "content") },
   config: {
     string: true,
     alias: ["C"],
@@ -84,7 +91,7 @@ export const BuildArgv = {
   output: {
     string: true,
     alias: ["o"],
-    default: "public",
+    default: path.join(dataRoot, "site"),
     describe: "output folder for files",
   },
   serve: {

@@ -861,7 +861,7 @@ function render() {
   if (!total)
     empty(
       "还没有知识数据",
-      "七个集合当前为空。可临时加载本机数据，或在 ai-map/data 中维护数据并重新构建。",
+      "七个集合当前为空。可临时加载本机数据，或在仓库外的数据根目录 data/ 中维护数据并重新构建。",
     )
   else [overview, learning, venn, browse, browse, browse][v]()
   const svg = canvas.querySelector("svg[data-map]")

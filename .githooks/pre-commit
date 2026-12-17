@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+if [ "$#" -gt 0 ]; then
+  set -- git log -1 --format=%H --full-history -m --no-renames --diff-filter=ACMT "$@"
+else
+  set -- git diff --cached --no-renames --diff-filter=ACMT --name-only
+fi
+paths=$("$@" -- ai-map/data content private progress public quartz-data site ':(glob)**/knowledgeIndex.json' ':(glob)**/learning-progress*.json' ':(glob)**/map.html')
+if [ -n "$paths" ]; then
+  printf '拒绝提交或推送本机数据路径：\n%s\n' "$paths" >&2
+  exit 1
+fi

@@ -48,7 +48,6 @@ import {
   UPSTREAM_NAME,
   QUARTZ_SOURCE_BRANCH,
   QUARTZ_SOURCE_REPO,
-  ORIGIN_NAME,
   version,
   fp,
   cacheFile,
@@ -788,91 +787,7 @@ export async function handleRestore(argv) {
   await popContentFolder(contentFolder)
 }
 
-async function isSymlink(fp) {
-  try {
-    return (await fs.promises.lstat(fp)).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
-/**
- * Handles `npx quartz sync`
- * @param {*} argv arguments for `sync`
- */
-export async function handleSync(argv) {
-  const contentFolder = resolveContentPath(argv.directory)
-  console.log(`\n${styleText(["bgGreen", "black"], ` Quartz v${version} `)}\n`)
-  console.log("Backing up your content")
-
-  if (argv.commit) {
-    const contentStat = await fs.promises.lstat(contentFolder)
-    if (contentStat.isSymbolicLink()) {
-      const linkTarg = await fs.promises.readlink(contentFolder)
-      console.log(styleText("yellow", "Detected symlink, trying to dereference before committing"))
-
-      // stash symlink file
-      await stashContentFolder(contentFolder)
-
-      // follow symlink and copy content
-      await fs.promises.cp(linkTarg, contentFolder, {
-        recursive: true,
-        preserveTimestamps: true,
-      })
-    }
-
-    const currentTimestamp = new Date().toLocaleString("en-US", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    })
-    const commitMessage = argv.message ?? `Quartz sync: ${currentTimestamp}`
-    spawnSync("git", ["add", "."], { stdio: "inherit" })
-    spawnSync("git", ["commit", "-m", commitMessage], { stdio: "inherit" })
-
-    if (contentStat.isSymbolicLink()) {
-      // put symlink back
-      await popContentFolder(contentFolder)
-    }
-  }
-
-  // A content folder that links elsewhere (an Obsidian vault) is set aside while pulling and put
-  // back afterwards: the pull writes the committed notes in its place. A real folder stays, so
-  // the notes the pull brings in (from another computer) are kept; `git pull --autostash` keeps
-  // uncommitted changes.
-  const setAside = await isSymlink(contentFolder)
-  if (setAside) await stashContentFolder(contentFolder)
-
-  if (argv.pull) {
-    console.log(
-      "Pulling updates from your repository. You may need to resolve some `git` conflicts if you've made changes to components or plugins.",
-    )
-    try {
-      gitPull(ORIGIN_NAME, QUARTZ_SOURCE_BRANCH)
-    } catch {
-      console.log(
-        styleText("red", "An error occurred while pulling updates from your repository.") +
-          "\nCheck your network connection and git credentials.",
-      )
-      if (setAside) await popContentFolder(contentFolder)
-      return
-    }
-  }
-
-  if (setAside) await popContentFolder(contentFolder)
-  if (argv.push) {
-    console.log("Pushing your changes")
-    const currentBranch = execSync("git rev-parse --abbrev-ref HEAD").toString().trim()
-    const res = spawnSync("git", ["push", "-uf", ORIGIN_NAME, currentBranch], {
-      stdio: "inherit",
-    })
-    if (res.status !== 0) {
-      console.log(
-        styleText("red", `An error occurred while pushing to remote ${ORIGIN_NAME}.`) +
-          "\nCheck that you have push access to the remote repository.",
-      )
-      return
-    }
-  }
-
-  console.log(styleText("green", "Done!"))
+export async function handleSync() {
+  console.error("本 fork 禁用 quartz sync。请仅用 Git 同步架构，私有数据在仓库外单独管理。")
+  process.exitCode = 1
 }

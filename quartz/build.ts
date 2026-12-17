@@ -8,6 +8,7 @@ import { GlobbyFilterFunction, isGitIgnored } from "globby"
 import { styleText } from "util"
 import { parseMarkdown } from "./processors/parse"
 import { filterContent } from "./processors/filter"
+import { prepareLocalData, siteMarker } from "./localData"
 import { mapInputs, writeMap } from "./knowledge"
 import { emitContent } from "./processors/emit"
 import { closeBuildPool } from "./util/workerPool"
@@ -179,12 +180,15 @@ async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
     console.log(formatLayoutReport(getLayoutReport(), pageTypes))
   }
 
+  prepareLocalData(argv, true)
   const release = await mut.acquire()
   perf.addEvent("clean")
   try {
     const entries = await readdir(output)
     await Promise.all(
-      entries.map((e) => rm(path.join(output, e), { recursive: true, force: true })),
+      entries
+        .filter((e) => e !== siteMarker)
+        .map((e) => rm(path.join(output, e), { recursive: true, force: true })),
     )
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
@@ -401,6 +405,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       return
     }
 
+    prepareLocalData(argv, false)
     const perf = new PerfTimer()
     perf.addEvent("rebuild")
     console.log(styleText("yellow", "Detected change, rebuilding..."))

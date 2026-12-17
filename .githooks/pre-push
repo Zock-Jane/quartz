@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+while read -r local_ref tip remote_ref base; do
+  case "$tip" in *[!0]*) ;; *) continue ;; esac
+  case "$base" in
+    *[!0]*) range="$base..$tip" ;;
+    *) range="$tip" ;;
+  esac
+  # Check intermediate commits too, including data added and then deleted before pushing.
+  "$(dirname "$0")/pre-commit" "$range" --not --remotes="$1"
+done
