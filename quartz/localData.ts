@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import type { Argv } from "./util/ctx"
+import { coreFiles, v3Files } from "../ai-map/v3"
 import { tables } from "../ai-map/graph"
 
 export const siteMarker = ".quartz-local-site"
@@ -9,6 +10,10 @@ const signature = "Quartz local generated site v1\n"
 const configured = process.env.QUARTZ_DATA_DIR
 const root = path.resolve(configured ?? path.join(os.homedir(), "Documents/personal/quartz-data"))
 export const dataFiles = tables.map((table) => path.join(root, "data", table + ".json"))
+
+const v3Root = path.join(root, "data", "v3")
+export const v3Inputs = v3Files.map((f) => path.join(v3Root, f))
+export const hasV3 = () => fs.existsSync(v3Root)
 
 function inspect(dir: string) {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false })
@@ -63,7 +68,19 @@ export function prepareLocalData(argv: Argv, initial: boolean) {
   inspect(progress)
   checkTree(content)
   checkTree(data)
+  const v3 = inspect(v3Root)
+  if (v3) {
+    for (const f of coreFiles)
+      if (!fs.lstatSync(path.join(v3Root, f), { throwIfNoEntry: false })?.isFile())
+        throw Error("缺少 V3 文件 " + f)
+  }
   for (const file of dataFiles) {
+    if (v3) {
+      if (!fs.existsSync(file)) continue
+      const rows = JSON.parse(fs.readFileSync(file, "utf8"))
+      if (!Array.isArray(rows) || rows.length) throw Error("V3 与旧表冲突 " + file)
+      continue
+    }
     if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
       throw new Error("缺少数据表：" + file)
   }

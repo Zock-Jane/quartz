@@ -10,7 +10,29 @@ export const tables = [
 type Row = Record<string, any>
 export type Collections = Record<(typeof tables)[number], Row[]>
 export type Article = { slug: string; title: string; ids: string[] }
-const kinds = ["domain", "task", "concept", "algorithm", "training", "math", "engineering"]
+const kinds = [
+  "domain",
+  "task",
+  "concept",
+  "algorithm",
+  "training",
+  "math",
+  "engineering",
+  "architecture",
+  "benchmark",
+  "dataset",
+]
+export const v3Relations = [
+  "applied_to",
+  "evaluated_by",
+  "variant_of",
+  "illustrated_by",
+  "documented_by",
+  "project",
+  "associated_with",
+  "implemented_in",
+  "reference",
+]
 const relations = [
   "requires",
   "recommended",
@@ -47,7 +69,51 @@ function validate(row: Row, label: string) {
   }
 }
 
-export function indexGraph(data: Collections, articles: Article[] = []) {
+function validateDiagram(graph: Row, label: string, nodes: Map<string, Row>) {
+  check(
+    Array.isArray(graph?.nodes) && Array.isArray(graph.edges),
+    label + " 需要 nodes、edges 数组",
+  )
+  const parts = new Map<string, Row>()
+  for (const part of graph.nodes) {
+    check(text(part?.key) && !parts.has(part.key), label + " 模块标识重复或缺失 " + part?.key)
+    check(
+      part.refId !== undefined ? nodes.has(part.refId) : text(part.label),
+      label + " 模块引用或名称无效 " + part.key,
+    )
+    for (const k of ["inputs", "outputs"])
+      if (k in part)
+        check(Array.isArray(part[k]) && part[k].every(text), label + " 端口无效 " + part.key)
+    parts.set(part.key, part)
+  }
+  for (const part of parts.values()) {
+    const chain = new Set<string>()
+    let parent = part.parentKey
+    while (parent != null) {
+      check(parts.has(parent) && !chain.has(parent), label + " 父级不存在或成环 " + parent)
+      chain.add(parent)
+      parent = parts.get(parent)!.parentKey
+    }
+  }
+  for (const e of graph.edges) {
+    check(
+      parts.has(e?.from) &&
+        parts.has(e.to) &&
+        ["data", "gradient", "control", "update"].includes(e.type),
+      label + " 局部连接无效 " + e?.from + " → " + e?.to,
+    )
+    if ("fromPort" in e)
+      check(parts.get(e.from)!.outputs?.includes(e.fromPort), label + " 输出端口无效 " + e.fromPort)
+    if ("toPort" in e)
+      check(parts.get(e.to)!.inputs?.includes(e.toPort), label + " 输入端口无效 " + e.toPort)
+  }
+}
+
+export function indexGraph(
+  data: Collections & { v3?: { paths: Record<string, Row[]>; evolution: Row[] } },
+  articles: Article[] = [],
+) {
+  const { v3 } = data
   const nodes = new Map<string, Row>()
   const outgoing = new Map<string, Row[]>()
   const incoming = new Map<string, Row[]>()
@@ -67,7 +133,13 @@ export function indexGraph(data: Collections, articles: Article[] = []) {
       const id = n.id
       check(!nodes.has(id), "重复 ID " + id)
       validate(n, id)
-      if (table === "concepts") check(kinds.includes(n.kind), id + " 概念类型无效")
+      if (table === "concepts")
+        check(
+          kinds.includes(n.kind) ||
+            (v3 &&
+              ["method", "model_case", "dataset_case", "implementation_case"].includes(n.kind)),
+          id + " 概念类型无效",
+        )
       if ("quiz" in n)
         check(text(n.quiz?.question) && text(n.quiz?.answer), id + " 自测缺少问题或答案")
       if ("learning" in n) {
@@ -99,12 +171,45 @@ export function indexGraph(data: Collections, articles: Article[] = []) {
     for (const key of row.sourceIds ?? []) {
       const s = nodes.get(key)
       check(
-        s?.table === "sources" && (row.status !== "verified" || s.status === "verified"),
+        (s?.table === "sources" || (v3 && s?.table === "papers")) &&
+          (row.status !== "verified" || s.status === "verified"),
         id + " 来源失效 " + key,
       )
     }
   }
+  if (v3) {
+    check(
+      Array.isArray(v3.evolution) && v3.paths && Object.values(v3.paths).every(Array.isArray),
+      "V3 路径或时间线格式无效",
+    )
+    for (const [key, list] of Object.entries(v3.paths))
+      for (const group of list)
+        check(
+          Array.isArray(group.nodes) && group.nodes.every((id: string) => nodes.has(id)),
+          key + " 未知路径节点",
+        )
+    for (const item of v3.evolution)
+      check(
+        nodes.get(item.work)?.kind === "research_result" &&
+          nodes.get(item.paper)?.table === "papers" &&
+          nodes.has(item.node) &&
+          (item.date == null || text(item.date)),
+        "演进引用无效 " + item.work,
+      )
+  }
   for (const [id, n] of nodes) {
+    for (const key of ["structure", "workflow"])
+      if (key in n) validateDiagram(n[key], id + "." + key, nodes)
+    if (v3 && n.publishedAt != null) check(text(n.publishedAt), id + " 发表日期无效")
+    if (v3 && n.entry)
+      check(Array.isArray(n.entry) && n.entry.every((x: string) => nodes.has(x)), id + " 入口无效")
+    if (v3 && n.quiz?.options)
+      check(
+        Array.isArray(n.quiz.options) &&
+          n.quiz.options.includes(n.quiz.answer) &&
+          n.quiz.options.every((x: string) => nodes.has(x)),
+        id + " 题目选项无效",
+      )
     if (n.table !== "sources") evidence(n, id)
     for (const kind of ["domain", "task"]) {
       for (const group of n[kind + "Ids"] ?? []) {
@@ -121,6 +226,8 @@ export function indexGraph(data: Collections, articles: Article[] = []) {
     }
   }
   const edges = new Map<string, Row>()
+  const rawOut = new Map<string, Row[]>(),
+    rawIn = new Map<string, Row[]>()
   for (const edge of data.relations) {
     check(
       edge && nodes.has(edge.from) && nodes.has(edge.to),
@@ -128,10 +235,18 @@ export function indexGraph(data: Collections, articles: Article[] = []) {
     )
     const label = edge.from + " → " + edge.to
     validate(edge, label)
-    check(relations.includes(edge.type) && text(edge.reason), label + " 关系类型或理由无效")
+    check(
+      (relations.includes(edge.type) || (v3 && v3Relations.includes(edge.type))) &&
+        text(edge.reason),
+      label + " 关系类型或理由无效",
+    )
     for (const k of ["level", "requiredLevel"])
       if (k in edge) check(level(edge[k]), label + " 等级无效")
     evidence(edge, label)
+    if (v3) {
+      append(rawOut, edge.from, edge)
+      append(rawIn, edge.to, edge)
+    }
     if (edge.status !== "verified") continue
     const pair = [edge.from, edge.to]
     if (edge.type === "compares_with") pair.sort()
@@ -153,47 +268,69 @@ export function indexGraph(data: Collections, articles: Article[] = []) {
       append(pages, id, article)
     }
   }
-  // Iterative postorder also handles chains deeper than the browser call stack.
-  const order: string[] = []
-  const done = new Set<string>()
-  const path = new Set<string>()
-  for (const root of nodes.keys()) {
-    const stack = [{ id: root, exit: false }]
-    while (stack.length) {
-      const { id, exit } = stack.pop()!
-      if (done.has(id)) continue
-      if (exit) {
-        path.delete(id)
-        done.add(id)
-        order.push(id)
-        continue
-      }
-      if (path.has(id)) {
-        const cycle = [...path]
-        throw new Error("必修环 " + cycle.slice(cycle.indexOf(id)).concat(id).join(" → "))
-      }
-      path.add(id)
-      stack.push({ id, exit: true })
-      for (const e of outgoing.get(id) ?? [])
-        if (e.type === "requires") stack.push({ id: e.to, exit: false })
-    }
+  const closure = buildClosure(outgoing)
+  let original: typeof closure | undefined
+  function originalClosure(ids: string[], depth: number) {
+    original ??= buildClosure(rawOut)
+    return original(ids, depth)
   }
-  function closure(roots: string[], depth: number) {
-    const levels = new Map(roots.map((id) => [id, depth]))
-    const parent = new Map<string, string>()
-    for (let i = order.length - 1; i >= 0; i--) {
-      const id = order[i],
-        wanted = levels.get(id)
-      if (!wanted) continue
-      for (const e of outgoing.get(id) ?? []) {
-        const need = e.requiredLevel ?? 1
-        if (e.type === "requires" && (e.level ?? 1) <= wanted && (levels.get(e.to) ?? 0) < need) {
-          levels.set(e.to, need)
-          parent.set(e.to, id)
+  return {
+    nodes,
+    outgoing,
+    incoming,
+    groups,
+    pages,
+    search,
+    closure,
+    edgeCount: edges.size,
+    rawOut,
+    rawIn,
+    v3,
+    originalClosure,
+  }
+  function buildClosure(links: Map<string, Row[]>) {
+    // Iterative postorder also handles chains deeper than the browser call stack.
+    const order: string[] = []
+    const done = new Set<string>()
+    const path = new Set<string>()
+    for (const root of nodes.keys()) {
+      const stack = [{ id: root, exit: false }]
+      while (stack.length) {
+        const { id, exit } = stack.pop()!
+        if (done.has(id)) continue
+        if (exit) {
+          path.delete(id)
+          done.add(id)
+          order.push(id)
+          continue
+        }
+        if (path.has(id)) {
+          const cycle = [...path]
+          throw new Error("必修环 " + cycle.slice(cycle.indexOf(id)).concat(id).join(" → "))
+        }
+        path.add(id)
+        stack.push({ id, exit: true })
+        for (const e of links.get(id) ?? [])
+          if (e.type === "requires") stack.push({ id: e.to, exit: false })
+      }
+    }
+    function closure(roots: string[], depth: number) {
+      const levels = new Map(roots.map((id) => [id, depth]))
+      const parent = new Map<string, string>()
+      for (let i = order.length - 1; i >= 0; i--) {
+        const id = order[i],
+          wanted = levels.get(id)
+        if (!wanted) continue
+        for (const e of links.get(id) ?? []) {
+          const need = e.requiredLevel ?? 1
+          if (e.type === "requires" && (e.level ?? 1) <= wanted && (levels.get(e.to) ?? 0) < need) {
+            levels.set(e.to, need)
+            parent.set(e.to, id)
+          }
         }
       }
+      return { levels, parent, ids: order.filter((id) => levels.has(id)) }
     }
-    return { levels, parent, ids: order.filter((id) => levels.has(id)) }
+    return closure
   }
-  return { nodes, outgoing, incoming, groups, pages, search, closure, edgeCount: edges.size }
 }

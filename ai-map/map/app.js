@@ -1,16 +1,30 @@
 import { indexGraph, tables } from "../graph.ts"
-
+import { coreFiles, v3Files, readV3 } from "../v3.ts"
+import { drawView } from "./views.js"
 const $ = (id) => document.getElementById(id)
-const names = ["全景", "前置依赖", "Venn 交叉", "技术演进", "训练工程", "前沿追踪"]
-const hints = [
-  "选择领域或任务展开，点击节点聚焦",
-  "箭头指向必修前置，清单按学习顺序排列",
-  "在节点详情中加入两到三个比较目标",
-  "箭头指向技术前身，日期仅用于排序",
-  "按任务查看方法与工程约束",
-  "按机构、年份或成果类型筛选",
-]
+const names = ["全景地图", "前置依赖", "技术演进", "模型结构", "训练工程", "前沿追踪"]
 const labels = {
+  architecture: "架构",
+  benchmark: "评测",
+  dataset: "数据集",
+  method: "方法",
+  model_case: "模型案例",
+  dataset_case: "数据案例",
+  implementation_case: "实现案例",
+  research_result: "研究成果",
+  software_release: "软件版本",
+  repository: "代码仓库",
+  organization_or_team: "机构与团队",
+  paper: "论文",
+  reference: "参考资料",
+  applied_to: "应用",
+  evaluated_by: "评估",
+  variant_of: "变体",
+  illustrated_by: "示例成果",
+  documented_by: "论文记录",
+  project: "项目",
+  associated_with: "关联机构",
+  implemented_in: "实现版本",
   concepts: "概念与导航",
   models: "模型",
   papers: "论文",
@@ -94,26 +108,43 @@ function select(title, options, value, change) {
   return input
 }
 const levels = [1, 2, 3, 4, 5].map((i) => [i, "L" + i])
-const raw = JSON.parse($("index").textContent)
-let graph = indexGraph(raw.data, raw.articles)
-const initial = () => ({
-  view: 0,
+function embeddedGraph() {
+  const raw = JSON.parse($("index").textContent)
+  const graph = indexGraph(raw.data, raw.articles)
+  $("index").remove()
+  return graph
+}
+let graph = embeddedGraph()
+const initial = (view = 0) => ({
+  view,
   id: "",
-  scale: 1,
   depth: 2,
-  minutes: 600,
-  rest: 60,
-  check: 0,
-  task: "",
-  year: "",
+  scale: 0,
+  x: 0,
+  y: 0,
+  page: 0,
+  lines: true,
+  raw: !!graph.v3,
   org: "",
   category: "",
-  page: 0,
+  year: "",
+  task: "",
+  layer: "",
+  track: "",
+  expanded: [],
+  single: true,
+  list: false,
 })
 let state = initial(),
-  targets = [],
   history = [],
-  temporary = false
+  saved = [],
+  targets = [],
+  favorites = [],
+  recent = [],
+  temporary = false,
+  locked = false,
+  mode = "index",
+  details = false
 const key = "quartz.map.v1:" + location.pathname
 let progress = new Map(),
   storageBlocked = false
@@ -128,29 +159,41 @@ function save() {
 }
 const node = (id) => graph.nodes.get(id)
 const name = (id) => node(id)?.title || id
-const kind = (n) => labels[n.table === "concepts" ? n.kind : n.table]
-const out = (id) => graph.outgoing.get(id) ?? []
-const incoming = (id) => graph.incoming.get(id) ?? []
+const typeOf = (n) =>
+  n.table === "concepts"
+    ? n.kind
+    : n.table === "sources"
+      ? "sources"
+      : n.kind && Object.hasOwn(labels, n.kind)
+        ? n.kind
+        : n.table
+const kind = (n) => labels[typeOf(n)] || typeOf(n)
+const out = (id) => (state.raw ? graph.rawOut : graph.outgoing).get(id) ?? []
+const incoming = (id) => (state.raw ? graph.rawIn : graph.incoming).get(id) ?? []
 const record = () => ({
-  version: 1,
+  version: 2,
   levels: Object.fromEntries(progress),
   targets,
   depth: state.depth,
-  minutes: state.minutes,
-  rest: state.rest,
-  check: state.check,
+  favorites,
+  recent,
 })
 function validateProgress(r) {
   const valid = (v) => Number.isInteger(v) && v >= 0
   if (
-    r.version !== 1 ||
+    ![1, 2].includes(r.version) ||
+    (r.version === 2 &&
+      [r.favorites, r.recent].some(
+        (list) => !Array.isArray(list) || list.some((id) => typeof id !== "string"),
+      )) ||
     !r.levels ||
     typeof r.levels !== "object" ||
     Array.isArray(r.levels) ||
     !Array.isArray(r.targets) ||
     r.targets.length > 3 ||
     new Set(r.targets).size !== r.targets.length ||
-    ![r.depth, r.minutes, r.rest, r.check].every(valid) ||
+    !valid(r.depth) ||
+    (r.version === 1 && ![r.minutes, r.rest, r.check].every(valid)) ||
     r.depth < 1 ||
     r.depth > 5
   )
@@ -162,7 +205,11 @@ function validateProgress(r) {
 }
 function restore(r) {
   targets = r.targets.filter((id) => node(id))
-  for (const k of ["depth", "minutes", "rest", "check"]) state[k] = r[k]
+  state.depth = r.depth
+  if (r.version === 2) {
+    favorites = r.favorites.filter((id) => node(id))
+    recent = r.recent.filter((id) => node(id))
+  }
 }
 try {
   const stored = JSON.parse(localStorage.getItem(key) || "null")
@@ -188,7 +235,12 @@ $("progress").onchange = async (e) => {
   try {
     const r = JSON.parse(await e.target.files[0].text())
     const entries = validateProgress(r)
-    const unknown = [...Object.keys(r.levels), ...r.targets].filter((id) => !node(id))
+    const unknown = [
+      ...Object.keys(r.levels),
+      ...r.targets,
+      ...(r.favorites ?? []),
+      ...(r.recent ?? []),
+    ].filter((id) => !node(id))
     if (unknown.length) throw Error("未导入，未知 ID：" + unknown.join("、"))
     const conflicts = entries.filter(([id, v]) => progress.has(id) && progress.get(id) !== v)
     if (
@@ -216,92 +268,327 @@ $("files").onchange = async (e) => {
   try {
     const files = [...e.target.files]
     let data
-    if (![1, 7].includes(files.length)) throw Error("请选择单份索引或完整七表")
-    if (files.length === 1) data = JSON.parse(await files[0].text()).data
-    else {
+    const filesByName = new Map(files.map((f) => [f.name, f]))
+    if (filesByName.size !== files.length) throw Error("文件名重复")
+    if (coreFiles.some((k) => filesByName.has(k))) {
+      // V3 also ships papers.json as a redundant bibliography.
+      if (tables.some((t) => t !== "papers" && filesByName.has(t + ".json")))
+        throw Error("请勿混合两种格式")
+      data = readV3(
+        new Map(
+          await Promise.all(
+            v3Files
+              .filter((k) => filesByName.has(k))
+              .map(async (k) => [k, await filesByName.get(k).text()]),
+          ),
+        ),
+      )
+    } else if (files.length === 1) data = JSON.parse(await files[0].text()).data
+    else if (files.length === 7) {
       data = {}
       for (const table of tables) {
-        const file = files.find((f) => f.name === table + ".json")
+        const file = filesByName.get(table + ".json")
         if (!file) throw Error("缺少 " + table + ".json")
         data[table] = JSON.parse(await file.text())
       }
-    }
+    } else throw Error("请选择 V3 文件、完整七表或一份索引")
     graph = indexGraph(data)
     temporary = true
     progress = new Map()
     targets = []
-    reset()
-    notice("临时数据和进度仅在本页有效，可手动导出。刷新恢复本站内容。")
+    recent = []
+    favorites = []
+    saved = []
+    history = []
+    state = initial()
+    locked = false
+    $("reader").hidden = true
+    setup()
+    render()
+    notice("临时数据与进度仅在当前页有效，刷新恢复原库")
   } catch (err) {
     notice("加载失败，保留原图：" + err.message)
   } finally {
     e.target.value = ""
   }
 }
-function jump(changes) {
-  history.push({ ...state, x: $("canvas").scrollLeft, y: $("canvas").scrollTop })
-  state = { ...state, page: 0, scale: 1, ...changes }
-  $("query").value = ""
-  $("type").value = ""
-  search()
-  render()
+const axes = ["学科领域", "任务能力", "对象类型", "技术路线", "模型与项目", "研究机构", "学习计划"]
+const defaults = [0, 6, 3, 4, 1, 5]
+const symbols = {
+  domain: "▦",
+  task: "◎",
+  concept: "○",
+  math: "ƒ",
+  algorithm: "◇",
+  training: "△",
+  architecture: "⬡",
+  engineering: "▤",
+  models: "▧",
+  papers: "▯",
+  projects: "⌘",
+  institutions: "⌂",
+  dataset: "▥",
+  benchmark: "◫",
 }
-function reset() {
-  history = []
-  state = {
-    ...initial(),
-    depth: state.depth,
-    minutes: state.minutes,
-    rest: state.rest,
-    check: state.check,
-  }
+const symbol = (n) => symbols[typeOf(n)] || symbols[n.table] || "·"
+const iconPaths = {
+  brand: "M2 8L12 3 22 8 12 13Z M2 12L12 17 22 12 M2 16L12 21 22 16",
+  index: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  find: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+  fav: "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+  recent: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
+  learn: "M3 5h12M3 12h7M3 19h9M14 13l3 3 5-6",
+  read: "M3 4q5-2 9 1 4-3 9-1v15q-5-2-9 1-4-3-9-1zM12 5v15",
+  files: "M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0v12a9 3 0 1 0 18 0V6M3 12a9 3 0 1 0 18 0",
+}
+const headings = {
+  brand: "回到全景",
+  index: "知识索引",
+  find: "搜索",
+  fav: "我的收藏",
+  recent: "最近访问",
+  learn: "学习计划",
+  read: "深度阅读",
+  files: "本地数据",
+}
+for (const [id, path] of Object.entries(iconPaths)) {
+  if (id === "files") $("rail").append(el("span", null, "fill"))
+  const b = button("", () => {
+    if (id === "brand") return jump({ id: "", view: 0 })
+    if (id === "files") {
+      $("drawer").hidden = !$("drawer").hidden
+      return
+    }
+    if (id === "read") return openReader()
+    openIndex(id)
+  })
+  b.id = id === "brand" ? id : "nav-" + id
+  b.title = headings[id]
+  b.setAttribute("aria-label", b.title)
+  svgNode(svgNode(b, "svg", { viewBox: "0 0 24 24", class: "icon" }), "path", { d: path })
+  $("rail").append(b)
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#drawer,#nav-files")) $("drawer").hidden = true
+})
+for (const [i, n] of names.entries()) $("tabs").append(button(n, () => jump({ view: i })))
+for (const [i, n] of axes.entries()) $("axis").add(new Option(n, i))
+const expandedGroups = new Set()
+function setup() {
+  expandedGroups.clear()
+  $("type").replaceChildren(new Option("全部类型", ""))
+  for (const k of new Set([...graph.nodes.values()].map(typeOf)))
+    $("type").add(new Option(labels[k] || k, k))
+  $("axis").value = defaults[state.view]
+  $("query").value = ""
+  mode = "index"
+  details = !!state.id
+  $("side").hidden = innerWidth <= 850 && !details
+}
+function openIndex(id = "index") {
+  mode = id
+  details = false
+  $("side").hidden = false
   $("query").value = ""
   $("type").value = ""
-  search()
+  if (mode === "learn") $("axis").value = 6
+  if (mode === "index" && !locked) $("axis").value = state.axis ?? defaults[state.view]
+  panel()
+  if (mode === "find") $("query").focus()
+}
+function snapshot() {
+  return { ...state, x: canvas.scrollLeft, y: canvas.scrollTop, axis: $("axis").value }
+}
+function jump(changes) {
+  const prev = snapshot()
+  history.push(prev)
+  const v = changes.view ?? state.view
+  if (v !== state.view && innerWidth <= 850) $("side").hidden = true
+  if (v !== state.view) {
+    saved[state.view] = prev
+    state = {
+      ...(saved[v] ?? initial(v)),
+      id: state.id,
+      depth: state.depth,
+      raw: state.raw,
+      ...changes,
+    }
+    if (!locked) $("axis").value = state.axis ?? defaults[v]
+    state.restore = true
+    if (state.id !== saved[v]?.id) {
+      state.x = state.y = state.page = state.scale = 0
+      state.expanded = []
+    }
+  } else state = { ...state, scale: 0, x: 0, y: 0, page: 0, expanded: [], ...changes }
+  if (!state.id) {
+    details = false
+    $("reader").hidden = true
+  }
   render()
 }
 function focus(id) {
-  jump({ id, view: 0 })
-  if (innerWidth <= 900) $("detail").scrollIntoView({ block: "start" })
+  if (!node(id)) return
+  recent = [id, ...recent.filter((x) => x !== id)].slice(0, 50)
+  details = true
+  $("side").hidden = false
+  const n = node(id)
+  const own = n.kind === "task" || n.kind === "domain"
+  const view = own && state.view !== 4 ? 0 : state.view
+  const preserve = view === state.view && [2, 4, 5].includes(view)
+  jump({
+    id,
+    view,
+    single: true,
+    task: view === 4 && n.kind === "task" ? id : preserve ? state.task : "",
+    ...(preserve ? { page: state.page, scale: state.scale } : {}),
+  })
+  if (innerWidth <= 850) $("side").hidden = false
+  $("article").scrollTop = $("detail").scrollTop = 0
 }
 $("back").onclick = () => {
-  state = history.pop()
-  $("query").value = ""
-  $("type").value = ""
-  search()
+  const prior = history.pop()
+  if (!prior) return
+  state = prior
+  state.restore = true
+  if (!locked) $("axis").value = prior.axis
+  details = !!state.id
+  if (!details) $("reader").hidden = true
   render()
-  $("canvas").scrollTo(state.x, state.y)
 }
-$("reset").onclick = reset
-function resize(k) {
-  state.scale = Math.max(0.5, Math.min(2.5, k))
-  const svg = $("canvas").querySelector("svg[data-map]")
-  if (svg) svg.style.width = svg.viewBox.baseVal.width * state.scale + "px"
-  $("zoom").textContent = Math.round(state.scale * 100) + "%"
+$("hide").onclick = () => ($("side").hidden = true)
+$("axis").onchange = () => {
+  state.axis = $("axis").value
+  mode = "index"
+  panel()
 }
-$("plus").onclick = () => resize(state.scale + 0.25)
-$("minus").onclick = () => resize(state.scale - 0.25)
-$("zoom").onclick = () => resize(1)
-for (const [i, title] of names.entries())
-  $("tabs").append(button(title, () => jump({ view: i, single: false })))
-$("type").add(new Option("所有类型", ""))
-for (const t of tables.slice(0, -1)) $("type").add(new Option(labels[t], t))
+$("lock").onclick = () => {
+  locked = !locked
+  panel()
+}
+$("collapse").onclick = () => {
+  expandedGroups.clear()
+  for (const d of $("results").querySelectorAll("details")) d.open = false
+}
 function item(id, caption) {
-  const b = button(name(id), () => focus(id), "item")
-  b.append(el("small", caption ?? [kind(node(id)), id, labels[node(id).status]].join(" · ")))
+  const b = button(name(id), () => focus(id), "item" + (id === state.id ? " active" : ""))
+  b.dataset.symbol = symbol(node(id))
+  b.title = id
+  if (caption !== false)
+    b.append(el("small", caption ?? [kind(node(id)), id, labels[node(id).status]].join(" · ")))
   return b
 }
 function search() {
-  const q = $("query").value.normalize("NFKC").trim().toLowerCase(),
-    type = $("type").value
+  const q = $("query").value.normalize("NFKC").toLowerCase().trim(),
+    t = $("type").value
   const list = $("results")
   list.replaceChildren()
-  if (!q && !type) return
-  const ids = [...graph.search]
-    .filter(([id, text]) => (!type || node(id).table === type) && text.includes(q))
-    .map(([id]) => id)
-  list.append(el("small", ids.length ? ids.length + " 项结果" : "没有匹配项"))
-  paginate(list, ids, (id) => item(id))
+  const axis = +$("axis").value
+  let ids = mode === "fav" ? favorites : mode === "recent" ? recent : [...graph.nodes.keys()]
+  ids = ids.filter(
+    (id) => node(id) && (!t || typeOf(node(id)) === t) && graph.search.get(id).includes(q),
+  )
+  if (q || t || ["fav", "recent", "find"].includes(mode)) {
+    list.append(el("small", ids.length + " 项结果"))
+    paginate(list, ids, (id) => item(id))
+    return
+  }
+  const sections = new Map()
+  function add(title, id) {
+    if (!sections.has(title)) sections.set(title, new Set())
+    if (id) sections.get(title).add(id)
+  }
+  if (axis === 0 || axis === 1) {
+    const groups = ids.filter((id) => node(id).kind === (axis === 0 ? "domain" : "task"))
+    for (const id of groups) {
+      add(id)
+      for (const entry of graph.groups.get(id) ?? []) add(id, entry)
+    }
+    for (const id of ids)
+      if (
+        !node(id)[axis ? "taskIds" : "domainIds"]?.length &&
+        !["task", "domain"].includes(node(id).kind) &&
+        node(id).table !== "sources"
+      )
+        add(null, id)
+  } else if (axis === 6) {
+    for (const id of targets) add("目标", id)
+    for (const id of ids) if (progress.get(id)) add("已掌握 L" + progress.get(id), id)
+    for (const p of graph.v3?.paths.reading_sequences ?? [])
+      for (const id of p.nodes) add(p.topic, id)
+  } else
+    for (const id of ids) {
+      const n = node(id)
+      if (
+        axis === 2 ||
+        (axis === 4 &&
+          (["models", "projects"].includes(n.table) ||
+            ["model_case", "architecture"].includes(n.kind)))
+      )
+        add(kind(n), id)
+      if (axis === 3) {
+        const links = out(id).filter((e) => e.type === "extends")
+        for (const e of links) {
+          add(name(e.to), id)
+          add(name(e.to), e.to)
+        }
+        if (
+          !links.length &&
+          n.table !== "sources" &&
+          !incoming(id).some((e) => e.type === "extends")
+        )
+          add("未归入当前路线", id)
+      }
+      if (axis === 5) {
+        if (n.table === "institutions") add(name(id), id)
+        for (const org of affiliations(n)) add(name(org), id)
+      }
+    }
+  list.append(el("small", axes[axis] + "　/　" + sections.size + " 组"))
+  function group(parent, title, members, root, branch = false) {
+    const box = el("details"),
+      sum = el("summary", title)
+    sum.append(el("small", members.length))
+    box.append(sum)
+    parent.append(box)
+    const cacheKey = JSON.stringify([axis, parent.dataset.group, title, root])
+    box.ontoggle = () => {
+      if (!box.isConnected) return
+      if (box.open) expandedGroups.add(cacheKey)
+      else expandedGroups.delete(cacheKey)
+      if (!box.open || box.childElementCount > 1) return
+      const sub = el("div")
+      sub.dataset.group = cacheKey
+      box.append(sub)
+      if (root) sub.append(item(root, "在地图中定位"))
+      if (branch && members.some((id) => node(id).branch)) {
+        const byBranch = Map.groupBy(members, (id) => node(id).branch || "其他")
+        for (const [b, a] of byBranch) group(sub, b, a)
+      } else paginate(sub, members, (id) => item(id, false))
+    }
+    if (
+      expandedGroups.has(cacheKey) ||
+      root === state.id ||
+      (members.includes(state.id) && members.length < 120)
+    )
+      box.open = true
+  }
+  for (const [key, set] of sections) {
+    const root = axis <= 1 ? key : null
+    group(list, root ? name(root) : (key ?? "未分类"), [...set], root, axis === 0)
+  }
+  if (!sections.size) list.append(el("p", "当前没有对应条目。试试搜索或切换索引。", "muted"))
+}
+function affiliations(n) {
+  const set = new Set(
+    [n, ...(Array.isArray(n.authors) ? n.authors : [])].flatMap((a) => a?.institutionIds ?? []),
+  )
+  const linked = incoming(n.id)
+  for (const id of [
+    n.id,
+    ...linked.filter((e) => ["project", "documented_by"].includes(e.type)).map((e) => e.from),
+  ])
+    for (const edge of out(id)) if (edge.type === "associated_with") set.add(edge.to)
+  return set
 }
 function paginate(box, ids, make) {
   let offset = 0
@@ -314,11 +601,25 @@ function paginate(box, ids, make) {
   }
   next()
 }
-$("query").oninput = search
+$("query").oninput = () => {
+  details = false
+  panel()
+}
 $("type").onchange = search
 const subfields = {
+  inputs: "输入",
+  outputs: "输出",
+  mechanism: "机制",
+  verification: "验证",
+  alternative: "对照",
+  formula: "公式",
+  pseudocode: "伪代码",
+  signature: "签名",
+  description: "说明",
+  parameters: "参数",
+  returns: "返回",
   level: "等级",
-  minutes: "分钟",
+
   requirement: "要求",
   flow: "数据流",
   assumptions: "假设",
@@ -338,53 +639,92 @@ function formatValue(v) {
   if (Array.isArray(v)) return v.map(formatValue).join("、")
   if (v && typeof v === "object")
     return Object.entries(v)
+      .filter(([k]) => k !== "minutes")
       .map(([k, x]) => (subfields[k] ?? k) + " · " + formatValue(x))
       .join("　")
   return String(v ?? "未知")
 }
-function detail() {
-  const box = $("detail"),
-    id = state.id,
+
+Object.assign(fields, {
+  branch: "细分",
+  track: "阅读用途",
+  review: "原始审校说明",
+  study: "研究卡",
+  deep: "深入理解",
+  implementation: "实现定位",
+  validation: "验证方法",
+  contribution: "贡献",
+  limitation: "限制",
+  study_design: "建议复测",
+  checked: "资料检查日",
+  check: "定位说明",
+  code: "代码",
+  weights: "权重",
+  training: "训练代码",
+  dataset: "数据集",
+  license_hint: "许可线索",
+  license_record: "许可记录",
+  org_label: "署名",
+  release: "发布信息",
+  as_of: "汇编日期",
+  path: "文件",
+  symbol: "符号",
+  line: "行号",
+  sha256: "SHA256",
+  hash_scope: "摘要范围",
+})
+function openReader() {
+  if (!state.id) return notice("请先选择要阅读的对象")
+  $("reader").hidden = false
+  detail($("article"), true)
+}
+$("close").onclick = () => ($("reader").hidden = true)
+$("wide").onclick = () => {
+  $("wide").textContent = $("reader").classList.toggle("wide") ? "分栏" : "全屏"
+}
+function detail(box, full = false) {
+  const id = state.id,
     n = node(id)
   box.replaceChildren()
-  if (!n) {
+  if (!n) return
+  if (!full)
     box.append(
-      el("small", "学习工作区"),
-      el("h2", "从一个目标开始"),
-      el("p", "搜索知识点或在地图中选择节点，查看定义、前置要求和来源。"),
-      el("h3", "对比与规划"),
-      el("p", "将两个或三个目标加入比较，查看共同基础。前置依赖视图可按深度与可用时间安排学习。"),
-      el("h3", "资料状态"),
-      el("p", "待核资料与占位节点可浏览。学习依赖只使用已核关系。"),
+      button("← 返回索引", () => {
+        details = false
+        panel()
+      }),
     )
-    return
-  }
   box.append(el("small", kind(n) + " · " + labels[n.status] + " · " + id), el("h2", n.title))
-  const add = button(
-    targets.includes(id) ? "移出比较" : "加入比较",
-    () => {
-      if (targets.includes(id)) targets = targets.filter((x) => x !== id)
-      else if (targets.length < 3) targets.push(id)
-      else return notice("最多选择三个目标")
-      render()
-    },
-    "primary",
-  )
-  const tools = el("div", null, "row")
-  tools.append(
-    add,
-    button("学习路线", () => jump({ view: 1, single: true })),
-    select(
-      "掌握等级",
-      [[0, "未学习"], ...levels.map(([i]) => [i, "已掌握 L" + i])],
-      progress.get(id) || 0,
-      (v) => {
-        progress.set(id, +v)
+  if (n.titleEn && n.titleEn !== n.title) box.append(el("small", n.titleEn))
+  if (n.definition) box.append(el("p", n.definition))
+  if (!full) {
+    box.append(button("展开阅读", openReader, "primary"))
+    const tools = el("div", null, "tools")
+    tools.append(
+      button(favorites.includes(id) ? "取消收藏" : "收藏", () => {
+        favorites = favorites.includes(id) ? favorites.filter((x) => x !== id) : [id, ...favorites]
+        panel()
+        save()
+      }),
+      button(targets.includes(id) ? "移出目标" : "加入目标", () => {
+        if (targets.includes(id)) targets = targets.filter((x) => x !== id)
+        else if (targets.length < 3) targets.push(id)
+        else return notice("最多选择三个目标")
         render()
-      },
-    ),
-  )
-  box.append(tools)
+      }),
+      button("学习路线", () => jump({ view: 1, single: true })),
+      select(
+        "掌握等级",
+        [[0, "未学习"], ...levels.map(([i]) => [i, "已掌握 L" + i])],
+        progress.get(id) || 0,
+        (v) => {
+          progress.set(id, +v)
+          render()
+        },
+      ),
+    )
+    box.append(tools)
+  }
   function link(title, href) {
     const a = el("a", title)
     a.href = href
@@ -394,34 +734,135 @@ function detail() {
     link("阅读 · " + a.title, "./" + a.slug.split("/").map(encodeURIComponent).join("/") + ".html")
   for (const url of [n.url, n.repository])
     if (typeof url === "string" && /^https?:\/\//i.test(url) && URL.canParse(url)) link(url, url)
-  for (const [k, title] of Object.entries(fields)) {
+
+  if (n.url && !/^https?:\/\//i.test(n.url)) box.append(el("p", "本机资料 · " + n.url))
+  if (n.candidate_source_link) box.append(el("p", "待核地址 · " + n.candidate_source_link))
+  const priority = {
+    domain: ["problem", "principle"],
+    concept: ["definition", "problem", "principle"],
+    model_case: ["study", "deep"],
+    dataset_case: ["example", "failure"],
+    method: ["implementation", "example"],
+    projects: ["entrypoint", "revision", "license"],
+    papers: ["authors", "publishedAt", "baseline", "findings"],
+    repository: ["code", "weights", "training", "dataset", "license_hint"],
+    software_release: ["version", "license_record"],
+    institutions: ["aliases"],
+    math: ["symbols", "application", "formula"],
+    algorithm: ["inputs", "outputs", "steps"],
+    architecture: ["core", "principle"],
+    engineering: ["resourceCost", "diagnostics"],
+    training: ["targetSource", "parameterUpdate"],
+    paper: ["authors", "publishedAt", "baseline", "findings"],
+    models: ["version", "openness"],
+    research_result: ["contribution", "limitation"],
+    dataset: ["license", "version"],
+    benchmark: ["conditions", "validation"],
+    task: ["problem", "validation"],
+  }
+  const keys = new Set([
+    ...(priority[typeOf(n)] ?? []),
+    "problem",
+    "principle",
+    "example",
+    "failure",
+    "study",
+    "review",
+    ...Object.keys(fields),
+  ])
+  let count = 0
+  for (const k of keys) {
     const v = n[k]
-    if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue
-    box.append(el("h3", title))
+    if (
+      ["definition", "titleEn"].includes(k) ||
+      v == null ||
+      v === "" ||
+      (Array.isArray(v) && !v.length)
+    )
+      continue
+    if (!full && count++ >= 4) break
+    box.append(el("h3", fields[k]))
     for (const value of Array.isArray(v) ? v : [v]) box.append(el("p", formatValue(value)))
   }
   if (n.quiz) {
     const d = el("details")
-    d.append(el("summary", n.quiz.question), el("p", n.quiz.answer))
+    box.append(el("h3", "自测"), el("p", n.quiz.question))
+    if (n.quiz.options) for (const option of n.quiz.options) box.append(item(option, false))
+    d.append(
+      el("summary", "查看答案"),
+      el("p", n.quiz.options ? name(n.quiz.answer) : n.quiz.answer),
+    )
+    if (n.quiz.explanation) d.append(el("p", n.quiz.explanation))
     box.append(d)
   }
+  if (full && ["models", "repository", "model_case", "research_result"].includes(typeOf(n))) {
+    box.append(el("h3", "开放状态"))
+    for (const [key, title] of [
+      ["paper", "论文"],
+      ["trainingCode", "训练代码"],
+      ["weights", "权重"],
+      ["data", "训练数据"],
+      ["license", "许可"],
+    ]) {
+      const value =
+        n.openness?.[key] ?? n[{ trainingCode: "training", data: "dataset" }[key] ?? key]
+      box.append(
+        el("p", title + " · " + (value == null || value === "" ? "未知" : formatValue(value))),
+      )
+    }
+  }
   const sources = new Set(n.sourceIds)
-  for (const org of new Set(
-    [n, ...(Array.isArray(n.authors) ? n.authors : [])].flatMap((a) => a?.institutionIds ?? []),
-  ))
-    box.append(item(org, "署名机构"))
-  for (const edge of [...out(id), ...incoming(id)]) {
-    const forward = edge.from === id
-    box.append(
-      item(
-        forward ? edge.to : edge.from,
-        (forward ? "→ " : "← ") + labels[edge.type] + " · " + edge.reason,
+  const groups = [...new Set([...(n.domainIds ?? []), ...(n.taskIds ?? []), ...affiliations(n)])]
+  if (groups.length) box.append(el("h3", "相关入口"))
+  for (const g of groups) box.append(item(g, false))
+  const edges = [...out(id), ...incoming(id)]
+  if (edges.length) {
+    box.append(el("h3", state.raw ? "原始关系 · 含待核" : "已核关系"))
+    paginate(
+      box,
+      edges.filter((edge) => !(edge.type === "reference" && sources.has(edge.to))),
+      (edge) => {
+        const forward = edge.from === id
+        return item(
+          forward ? edge.to : edge.from,
+          (forward ? "→ " : "← ") +
+            labels[edge.type] +
+            " · " +
+            labels[edge.status] +
+            " · " +
+            edge.reason,
+        )
+      },
+    )
+  }
+  for (const edge of edges) for (const s of edge.sourceIds ?? []) sources.add(s)
+  if (sources.size) box.append(el("h3", "资料与依据"))
+  for (const s of sources) box.append(item(s))
+}
+function panel() {
+  $("heading").textContent = details ? "条目速览" : headings[mode]
+  $("lock").setAttribute("aria-pressed", locked)
+  $("lock").textContent = locked ? "已锁定" : "锁定"
+  for (const b of $("rail").children) b.classList.toggle("active", b.id === "nav-" + mode)
+  $("directory").hidden = details
+  $("detail").hidden = !details
+  $("choices").replaceChildren()
+  for (const id of targets)
+    $("choices").append(
+      button(
+        name(id) + " ×",
+        () => {
+          targets = targets.filter((n) => n !== id)
+          render()
+        },
+        "chip",
       ),
     )
-    for (const s of edge.sourceIds) sources.add(s)
-  }
-  if (sources.size) box.append(el("h3", "核验依据"))
-  for (const s of sources) box.append(item(s))
+  if (targets.length)
+    $("choices").append(button("联合学习", () => jump({ view: 1, single: false }), "chip"))
+  if (details) detail($("detail"))
+  else search()
+  if (!$("reader").hidden) detail($("article"), true)
 }
 const canvas = $("canvas"),
   output = $("output"),
@@ -475,90 +916,6 @@ function interactive(g, title, fn) {
   }
   svgNode(g, "title", {}, title)
 }
-function diagram(ids, center = "", caption = () => "", heading = "全部") {
-  const list = [...new Set(ids)].filter((id) => id !== center)
-  if (!list.length && !center) return empty("暂无匹配节点", "可以切换筛选条件或搜索其他节点。")
-  state.page = Math.min(state.page, Math.max(0, Math.ceil(list.length / 18) - 1))
-  const start = state.page * 18,
-    visible = list.slice(start, start + 18)
-  const width = 640,
-    height = Math.max(272, 90 + Math.ceil(visible.length / 3) * 94)
-  const svg = svgMap(width, height)
-  function card(id, x, y, active) {
-    const g = svgNode(svg, "g", { transform: "translate(" + x + " " + y + ")" })
-    const title = name(id)
-    interactive(g, title, () => focus(id))
-    svgNode(g, "rect", {
-      x: -96,
-      y: -33,
-      width: 192,
-      height: 66,
-      rx: 10,
-      stroke: active ? "#16756b" : "#aec9cf",
-      fill: active ? "#d5f2e8" : "white",
-    })
-    const t = svgNode(g, "text", { y: -3 }, title)
-    const sub = svgNode(
-      g,
-      "text",
-      { y: 20, style: "font-size:12px;fill:#496379" },
-      caption(id) || kind(node(id)),
-    )
-    for (const line of [t, sub]) {
-      while (line.getComputedTextLength() > 176 && line.textContent.length > 2)
-        line.textContent = line.textContent.slice(0, -2) + "…"
-    }
-  }
-  const pos = visible.map((_, i) => [112 + (i % 3) * 208, 128 + Math.floor(i / 3) * 94])
-  if (visible.length) {
-    const mid = pos.at(-1)[1]
-    svgNode(svg, "path", { d: "M320 68 V80 H8 V" + mid, stroke: "#8bb4af", fill: "none" })
-    for (const [x, y] of pos)
-      svgNode(svg, "path", {
-        d: "M8 " + y + " V" + (y - 44) + " H" + x + " V" + (y - 33),
-        stroke: "#8bb4af",
-        fill: "none",
-      })
-  }
-  if (center) card(center, 320, 37, true)
-  else
-    svgNode(svg, "text", { x: 320, y: 50, style: "font-weight:600" }, heading + " · " + list.length)
-  visible.forEach((id, i) => card(id, ...pos[i], false))
-  if (!visible.length) svgNode(svg, "text", { x: 320, y: 154 }, "没有更多关联节点")
-  if (list.length > 18) {
-    const prev = button("上一页", () => {
-      state.page--
-      render()
-    })
-    const next = button("下一页", () => {
-      state.page++
-      render()
-    })
-    prev.disabled = !start
-    next.disabled = start + 18 >= list.length
-    output.append(prev, "　" + (state.page + 1) + " / " + Math.ceil(list.length / 18) + "　", next)
-  }
-}
-function overview() {
-  const id = state.id
-  if (!id) {
-    const roots = [...graph.nodes.values()].filter((n) => ["domain", "task"].includes(n.kind))
-    diagram(
-      roots.length ? roots.map((n) => n.id) : [...graph.nodes.keys()],
-      "",
-      (k) => kind(node(k)) + " · " + (graph.groups.get(k)?.length || 0) + " 项",
-      "知识入口",
-    )
-  } else {
-    const near = new Map()
-    for (const k of graph.groups.get(id) ?? []) near.set(k, "成员")
-    for (const k of [...(node(id).domainIds ?? []), ...(node(id).taskIds ?? [])])
-      near.set(k, "所属")
-    for (const e of incoming(id)) near.set(e.from, "← " + labels[e.type])
-    for (const e of out(id)) near.set(e.to, "→ " + labels[e.type])
-    diagram([...near.keys()], id, (k) => near.get(k))
-  }
-}
 function levelFilter() {
   filters.append(
     select(
@@ -581,297 +938,231 @@ function trail(plan, id) {
   }
   return path.join(" → ")
 }
-function learning() {
-  levelFilter()
-  for (const [k, title] of [
-    ["minutes", "总计"],
-    ["rest", "休息"],
-    ["check", "自检"],
-  ]) {
-    const l = el("label", title),
-      input = el("input")
-    input.type = "number"
-    input.min = 0
-    input.value = state[k]
-    input.onchange = () => {
-      if (input.value === "" || !input.validity.valid) {
-        input.value = state[k]
-        return
-      }
-      state[k] = Number(input.value)
-      render()
-    }
-    l.append(input, "分")
-    filters.append(l)
-  }
-  const roots =
-    state.single && state.id ? [state.id] : targets.length ? targets : state.id ? [state.id] : []
-  if (!roots.length) return empty("选择学习目标", "搜索后选择一个节点，或加入多个比较目标。")
-  const plan = graph.closure(roots, state.depth)
-  let used = state.rest + state.check,
-    blocked = used > state.minutes,
-    unknown = 0
-  const captions = new Map(),
-    recs = new Set()
-  for (const id of plan.ids) {
-    const n = node(id),
-      l = plan.levels.get(id),
-      known = progress.get(id) || 0
-    let minutes = 0
-    for (let i = known + 1; i <= l; i++) {
-      const value = n.learning?.find((a) => a.level === i)?.minutes
-      if (value == null) {
-        minutes = null
-        break
-      }
-      minutes += value
-    }
-    if (minutes === null) {
-      unknown++
-      blocked = true
-    } else if (minutes + used > state.minutes) blocked = true
-    const mark =
-      minutes === 0
-        ? "已掌握"
-        : minutes === null
-          ? "估时未知"
-          : (blocked ? "暂缓 " : "安排 ") + minutes + " 分"
-    if (!blocked) used += minutes
-    captions.set(id, "L" + l + " · " + mark)
-    for (const e of out(id)) if (e.type === "recommended" && !plan.levels.has(e.to)) recs.add(e.to)
-  }
-  diagram(plan.ids, "", (id) => captions.get(id), "必修顺序")
-  output.append(
-    el(
-      "h3",
-      "已安排学习 " + (used - state.rest - state.check) + " 分钟 · 未知估时 " + unknown + " 项",
-    ),
-  )
-  if (blocked) output.append(el("p", "估时缺失或时间不足，从首个缺口起暂停排入后续未掌握项。"))
-  paginate(output, plan.ids, (id) => item(id, captions.get(id) + " · " + trail(plan, id)))
-  if (recs.size) output.append(el("h3", "建议补充"))
-  for (const id of recs) output.append(item(id))
+
+function resize(k) {
+  const svg = canvas.querySelector("svg[data-map]")
+  if (!svg) return
+  const old = state.scale || 1
+  state.scale = Math.max(0.18, Math.min(3, k))
+  const w = svg.viewBox.baseVal.width * state.scale
+  svg.style.width = w + "px"
+  svg.setAttribute("class", state.scale < 0.58 ? "far" : state.scale < 1.08 ? "near" : "close")
+  $("zoom").textContent = Math.round(state.scale * 100) + "%"
+  if (old !== state.scale)
+    canvas.scrollTo(
+      ((canvas.scrollLeft + canvas.clientWidth / 2) * state.scale) / old - canvas.clientWidth / 2,
+      ((canvas.scrollTop + canvas.clientHeight / 2) * state.scale) / old - canvas.clientHeight / 2,
+    )
 }
-function venn() {
-  levelFilter()
-  const count = targets.length
-  if (count < 2) return empty("选择两个或三个目标", "在节点详情中点击「加入比较」，再回到这里。")
-  const plans = targets.map((id) => graph.closure([id], state.depth))
-  const sets = Array.from({ length: 1 << count }, () => [])
-  for (const id of graph.nodes.keys()) {
-    let mask = 0
-    plans.forEach((p, i) => {
-      if (p.levels.has(id) && id !== targets[i]) mask |= 1 << i
-    })
-    if (mask) sets[mask].push(id)
-  }
-  const svg = svgMap(600, count === 3 ? 460 : 320)
-  const centers =
-    count === 3
-      ? [
-          [220, 162],
-          [380, 162],
-          [300, 295],
-        ]
-      : [
-          [225, 160],
-          [375, 160],
-        ]
-  centers.forEach(([cx, cy], i) => {
-    const color = ["#118573", "#466fca", "#be7624"][i]
-    svgNode(svg, "circle", {
-      cx,
-      cy,
-      r: 139,
-      stroke: color,
-      fill: color,
-      "fill-opacity": 0.12,
-      "stroke-width": 2,
-    })
-    svgNode(
-      svg,
-      "text",
-      {
-        x: cx + (i === 0 ? -56 : i === 1 ? 56 : 0),
-        y: i === 2 ? 402 : 78,
-        style: "font-weight:700",
-      },
-      "ABC"[i],
-    )
-  })
-  const pos =
-    count === 3
-      ? [
-          [152, 150],
-          [448, 150],
-          [300, 112],
-          [300, 340],
-          [220, 245],
-          [380, 245],
-          [300, 197],
-        ]
-      : [
-          [171, 163],
-          [429, 163],
-          [300, 163],
-        ]
-  pos.forEach(([x, y], i) => {
-    const mask = i + 1,
-      ids = sets[mask],
-      title = targets.map((_, j) => (mask & (1 << j) ? "ABC"[j] : "")).join("")
-    const group = el("details")
-    group.open = mask === sets.length - 1
-    group.append(el("summary", title + " 区 · " + ids.length + (ids.length ? " 项" : " · 空集")))
-    const g = svgNode(svg, "g", {})
-    interactive(g, title + " 区", () => {
-      group.open = true
-      group.scrollIntoView({ block: "nearest" })
-    })
-    svgNode(g, "rect", {
-      x: x - 29,
-      y: y - 19,
-      width: 58,
-      height: 38,
-      rx: 15,
-      fill: "white",
-      stroke: "#a6b9bc",
-    })
-    svgNode(g, "text", { x, y: y + 5 }, ids.length)
-    paginate(group, ids, (id) =>
-      item(
-        id,
-        plans
-          .filter((_, j) => mask & (1 << j))
-          .map((p) => trail(p, id))
-          .join(" ｜ "),
-      ),
-    )
-    output.append(group)
-  })
+$("plus").onclick = () => resize((state.scale || 1) * 1.25)
+$("minus").onclick = () => resize(state.scale * 0.8)
+$("zoom").title = "适应全图 / 恢复原始大小"
+$("zoom").onclick = () => {
+  const box = canvas.querySelector("svg[data-map]").viewBox.baseVal
+  const fit = Math.min(canvas.clientWidth / box.width, canvas.clientHeight / box.height, 1)
+  resize(Math.abs(state.scale - fit) < 0.01 ? 1 : fit)
 }
-function browse() {
-  const all = [...graph.nodes.values()]
-  let rows
-  function filter(key, title, options) {
-    filters.append(
-      select(title, [["", title], ...options], state[key], (v) => {
-        state[key] = v
-        state.page = 0
-        render()
-      }),
-    )
+$("reset").onclick = () =>
+  jump({
+    id: "",
+    single: true,
+    task: "",
+    org: "",
+    category: "",
+    year: "",
+    layer: "",
+    track: "",
+    lines: true,
+  })
+$("lines").onclick = () => {
+  state.lines = !state.lines
+  render()
+}
+$("list").onclick = () => {
+  state.list = !state.list
+  output.hidden = !state.list
+  $("list").setAttribute("aria-pressed", state.list)
+}
+canvas.onwheel = (e) => {
+  if (!e.ctrlKey && e.shiftKey) return
+  e.preventDefault()
+  resize((state.scale || 1) * (e.deltaY > 0 ? 0.9 : 1.11))
+}
+let drag = null,
+  moved = false
+canvas.onpointerdown = (e) => {
+  if (e.button === 0) {
+    moved = false
+    drag = { x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop }
   }
-  const date = (n) => String(n.releasedAt || n.publishedAt || "")
-  if (state.view === 3) {
-    rows = all.filter(
-      (n) => [...out(n.id), ...incoming(n.id)].some((e) => e.type === "extends") || date(n),
-    )
-  } else if (state.view === 4) {
-    const tasks = all.filter((n) => n.kind === "task")
-    filter(
-      "task",
-      "全部任务",
-      tasks.map((t) => [t.id, t.title]),
-    )
-    rows = all.filter((n) =>
-      state.task
-        ? (n.taskIds ?? []).includes(state.task)
-        : ["training", "engineering", "algorithm", "task"].includes(n.kind),
-    )
-  } else {
-    const orgs = all.filter((n) => n.table === "institutions")
-    filter(
-      "org",
-      "全部机构",
-      orgs.map((n) => [n.id, n.title]),
-    )
-    filter(
-      "category",
-      "全部成果",
-      ["papers", "models", "projects"].map((t) => [t, labels[t]]),
-    )
-    const years = [...new Set(all.map((n) => date(n).slice(0, 4)).filter(Boolean))].sort().reverse()
-    filter(
-      "year",
-      "全部年份",
-      years.map((y) => [y, y]),
-    )
-    rows = all.filter(
-      (n) =>
-        ["papers", "models", "projects"].includes(n.table) &&
-        (!state.category || state.category === n.table) &&
-        date(n).startsWith(state.year) &&
-        (!state.org ||
-          [n, ...(Array.isArray(n.authors) ? n.authors : [])].some((a) =>
-            a?.institutionIds?.includes(state.org),
-          )),
-    )
+}
+canvas.addEventListener(
+  "click",
+  (e) => {
+    if (moved && e.detail) {
+      e.stopPropagation()
+      moved = false
+    }
+  },
+  true,
+)
+for (const h of document.querySelectorAll(".handle"))
+  h.onpointerdown = (e) => {
+    drag = { pane: h.parentElement }
+    e.preventDefault()
   }
-  rows.sort((a, b) => date(b).localeCompare(date(a)))
-  const info = (n) =>
-    [
-      date(n),
-      kind(n),
-      ...out(n.id)
-        .filter((e) => e.type === "extends")
-        .map((e) => "继承 " + name(e.to)),
-    ]
-      .filter(Boolean)
-      .join(" · ")
-  diagram(
-    rows.map((n) => n.id),
-    "",
-    (id) => info(node(id)),
-    names[state.view],
-  )
-  paginate(output, rows, (n) => item(n.id, info(n)))
+window.onpointermove = (e) => {
+  if (!drag) return
+  if (drag.pane) {
+    const isSide = drag.pane === $("side")
+    document.documentElement.style.setProperty(
+      isSide ? "--w" : "--read",
+      Math.max(245, Math.min(innerWidth * 0.55, isSide ? e.clientX - 56 : innerWidth - e.clientX)) +
+        "px",
+    )
+    return
+  }
+  if (Math.hypot(drag.x - e.clientX, drag.y - e.clientY) > 4) moved = true
+  if (moved) canvas.scrollTo(drag.left + drag.x - e.clientX, drag.top + drag.y - e.clientY)
+}
+window.onpointerup = window.onpointercancel = () => (drag = null)
+document.onkeydown = (e) => {
+  if (e.key === "/" && e.target !== $("query")) {
+    e.preventDefault()
+    openIndex("find")
+  }
+  if (e.key === "Escape") {
+    if (!$("reader").hidden) $("reader").hidden = true
+    else if (details) {
+      details = false
+      panel()
+    } else $("side").hidden = true
+  }
 }
 function render() {
-  const total = graph.nodes.size
-  $("status").textContent =
-    (temporary ? "临时 · " : "") + total + " 个实体及来源 · " + graph.edgeCount + " 条已核关系"
+  if (initialized) notice("")
+  const n = graph.nodes.size
+  const counts = new Map()
+  for (const n of graph.nodes.values()) {
+    const group =
+      n.table === "sources"
+        ? "来源"
+        : n.table !== "concepts"
+          ? "实体"
+          : ["domain", "task"].includes(n.kind)
+            ? "导航"
+            : "学习节点"
+    counts.set(group, (counts.get(group) ?? 0) + 1)
+  }
+  $("library").title = [...counts].map(([title, count]) => title + " " + count).join(" · ")
+  $("library").textContent =
+    (temporary ? "临时" : "本地") +
+    " · " +
+    (graph.v3 ? "V3" : "七表") +
+    "　" +
+    n +
+    " 项 / " +
+    (graph.v3
+      ? [...graph.rawOut.values()].reduce((sum, edges) => sum + edges.length, 0) + " 条原始关系"
+      : graph.edgeCount + " 已核关系")
   $("back").disabled = !history.length
-  $("choices").replaceChildren()
-  targets.forEach((id, i) =>
-    $("choices").append(
-      button(
-        "ABC"[i] + " · " + name(id) + " ×",
-        () => {
-          targets.splice(i, 1)
+  for (const [i, b] of [...$("tabs").children].entries())
+    b.setAttribute("aria-pressed", i === state.view)
+  $("lines").setAttribute("aria-pressed", state.lines)
+  $("list").setAttribute("aria-pressed", state.list)
+  panel()
+  const x = state.scale ? canvas.scrollLeft : 0,
+    y = state.scale ? canvas.scrollTop : 0
+  canvas.replaceChildren()
+  filters.replaceChildren()
+  output.replaceChildren()
+  output.hidden = true
+  if (graph.v3)
+    filters.append(
+      select(
+        "关系范围",
+        [
+          ["raw", "原始关系 · 含待核"],
+          ["verified", "仅已核关系"],
+        ],
+        state.raw ? "raw" : "verified",
+        (v) => {
+          state.raw = v === "raw"
+          state.page = 0
           render()
         },
-        "chip",
       ),
-    ),
-  )
-  if (targets.length)
-    $("choices").append(
-      button("比较", () => jump({ view: 2 }), "chip"),
-      button("联合规划", () => jump({ view: 1, single: false }), "chip"),
     )
-  const v = state.view
-  Array.from($("tabs").children).forEach((tab, i) =>
-    tab.setAttribute("aria-pressed", String(i === v)),
-  )
-  $("heading").textContent = names[v]
-  $("hint").textContent = hints[v]
-  canvas.replaceChildren()
-  output.replaceChildren()
-  filters.replaceChildren()
-  if (!total)
-    empty(
-      "还没有知识数据",
-      "七个集合当前为空。可临时加载本机数据，或在仓库外的数据根目录 data/ 中维护数据并重新构建。",
-    )
-  else [overview, learning, venn, browse, browse, browse][v]()
+  $("legend").textContent = ""
+  if (state.id && state.view >= 2) {
+    const b = button("◎ " + name(state.id), () => {
+      details = true
+      $("side").hidden = false
+      panel()
+    })
+    b.title = "查看当前条目"
+    b.className = "current"
+    filters.append(b)
+  }
+  if (!n) empty("还没有知识数据", "从左下角临时加载 V3 数据、完整七表或已有索引。")
+  else
+    try {
+      drawView({
+        state,
+        graph,
+        targets,
+        progress,
+        filters,
+        output,
+        svgMap,
+        svgNode,
+        interactive,
+        node,
+        name,
+        kind,
+        symbol,
+        out,
+        incoming,
+        affiliations,
+        el,
+        item,
+        button,
+        select,
+        empty,
+        paginate,
+        levelFilter,
+        trail,
+        focus,
+        jump,
+        render,
+        legend: $("legend"),
+        labels,
+      })
+    } catch (err) {
+      notice(err.message)
+      empty("无法绘制当前关系", "请检查原始输入或切换关系范围。")
+    }
+  $("list").disabled = !output.childElementCount
+  output.hidden = !state.list || !output.childElementCount
   const svg = canvas.querySelector("svg[data-map]")
-  for (const id of ["plus", "minus", "zoom"]) $(id).disabled = !svg
-  if (svg && state.scale === 1)
-    state.scale = Math.min(1, Math.max(0.65, canvas.clientWidth / svg.viewBox.baseVal.width))
-  resize(state.scale)
-  detail()
+  for (const k of ["zoom", "plus", "minus", "lines"]) $(k).disabled = !svg
+  if (svg) {
+    const b = svg.viewBox.baseVal
+    resize(
+      state.scale ||
+        Math.min(
+          1.12,
+          Math.max(0.66, Math.min(canvas.clientWidth / b.width, canvas.clientHeight / b.height)),
+        ),
+    )
+    canvas.scrollTo(state.restore ? state.x : x, state.restore ? state.y : y)
+    if (!state.restore && state.view === 1 && x === 0 && canvas.scrollWidth > canvas.clientWidth)
+      canvas.scrollLeft = canvas.scrollWidth - canvas.clientWidth
+    state.restore = false
+  }
   save()
 }
+let initialized = false
 try {
   const target = decodeURIComponent(location.hash.slice(1))
   if (node(target)) state.id = target
@@ -879,4 +1170,7 @@ try {
 } catch {
   notice("节点地址编码无效")
 }
+setup()
 render()
+
+initialized = true

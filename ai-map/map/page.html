@@ -1,369 +1,661 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>知识地图 · Quartz</title>
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-    body {
-      margin: 0;
-      background: #f4f6f8;
-      color: #182f42;
-      font:
-        15px/1.6 system-ui,
-        "Noto Sans CJK SC",
-        sans-serif;
-    }
-    main {
-      max-width: 1500px;
-      margin: auto;
-      padding: 26px 4vw;
-    }
-    h1,
-    h2,
-    h3,
-    p {
-      margin: 0;
-    }
-    h1 {
-      font-size: 30px;
-      letter-spacing: 1px;
-    }
-    h2 {
-      font-size: 20px;
-    }
-    h3 {
-      font-size: 16px;
-      margin: 13px 0 6px;
-    }
-    small,
-    #status,
-    .muted {
-      color: #536779;
-      font-size: 13px;
-    }
-    button,
-    input,
-    select,
-    .action {
-      border: 1px solid #cbd5dd;
-      background: #fff;
-      color: inherit;
-      font: inherit;
-      border-radius: 8px;
-      padding: 7px 12px;
-      min-width: 0;
-      max-width: 100%;
-    }
-    button,
-    .action,
-    summary {
-      cursor: pointer;
-    }
-    button:hover,
-    .action:hover {
-      border-color: #157365;
-      color: #106659;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-    button[aria-pressed="true"],
-    .primary {
-      background: #11675e;
-      color: white;
-      border-color: #11675e;
-    }
-    a {
-      color: #146b66;
-    }
-    button,
-    a,
-    p,
-    summary,
-    div {
-      overflow-wrap: anywhere;
-    }
-    button {
-      text-align: left;
-    }
-    input[type="number"] {
-      width: 85px;
-    }
-    header,
-    nav,
-    .row,
-    .tools {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-    header,
-    .tools {
-      justify-content: space-between;
-    }
-    header {
-      padding-bottom: 18px;
-    }
-    nav {
-      gap: 16px;
-      border-bottom: 1px solid #cbd5dd;
-      margin-bottom: 16px;
-    }
-    nav button {
-      padding: 12px 6px;
-      background: none;
-      border: none;
-      border-radius: 0;
-      border-bottom: 3px solid transparent;
-    }
-    nav button[aria-pressed="true"] {
-      color: #11675e;
-      background: none;
-      font-weight: bold;
-    }
-    section,
-    aside,
-    details.settings {
-      background: white;
-      border: 1px solid #d8e0e5;
-      border-radius: 14px;
-      padding: 18px;
-      min-width: 0;
-    }
-    aside {
-      align-self: start;
-      max-height: 80vh;
-      overflow: auto;
-      position: sticky;
-      top: 12px;
-    }
-    #workspace {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(275px, 27%);
-      gap: 16px;
-      margin-top: 15px;
-    }
-    #filters {
-      margin-bottom: 14px;
-      gap: 12px;
-    }
-    #query {
-      flex: 1;
-      min-width: 180px;
-    }
-    #results {
-      max-height: 260px;
-      overflow: auto;
-    }
-    #results:not(:empty) {
-      background: white;
-      padding: 10px;
-      border-radius: 10px;
-      margin: 8px 0;
-    }
-    .item {
-      display: block;
-      width: 100%;
-      margin: 6px 0;
-    }
-    .item small {
-      display: block;
-    }
-    .chip {
-      padding: 4px 9px;
-      font-size: 14px;
-    }
-    #canvas {
-      margin: 16px 0;
-      overflow: auto;
-      max-height: 68vh;
-      background:
-        radial-gradient(#d7e1ea 0.8px, transparent 0.8px) 0 0/16px 16px,
-        #f7fafb;
-      border-radius: 10px;
-      min-height: 320px;
-    }
-    svg {
-      display: block;
-      margin: auto;
-    }
-    svg text {
-      font: 15px system-ui;
-      fill: #182f42;
-      text-anchor: middle;
-    }
-    svg g[role] {
-      cursor: pointer;
-    }
-    svg g[role]:hover rect,
-    svg g[role]:focus rect {
-      stroke-width: 3;
-    }
-    .empty {
-      text-align: center;
-      padding: 62px 12px;
-      max-width: 520px;
-      margin: auto;
-    }
-    .empty h2 {
-      margin: 12px 0 6px;
-    }
-    .empty p {
-      color: #536779;
-    }
-    .empty svg {
-      width: 136px;
-    }
-    #detail p,
-    #detail details {
-      margin: 8px 0;
-      white-space: pre-wrap;
-    }
-    #detail a {
-      display: block;
-    }
-    #notice {
-      color: #994213;
-    }
-    #output {
-      max-height: 52vh;
-      overflow: auto;
-    }
-    .settings {
-      margin-top: 16px;
-    }
-    summary {
-      color: #16665c;
-      font-weight: 600;
-    }
-    .settings .row {
-      margin-top: 12px;
-    }
-    code {
-      background: #edf3f3;
-      border-radius: 4px;
-      padding: 1px 5px;
-    }
-    button:focus-visible,
-    input:focus-visible,
-    select:focus-visible,
-    summary:focus-visible {
-      outline: 3px solid #3587c0;
-    }
-    #choices {
-      margin: 8px 0;
-    }
-    .tools small {
-      flex: 1;
-    }
-    label {
-      display: inline-flex;
-      gap: 6px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .line {
-      border-bottom: 1px solid #e9edf1;
-      padding: 8px 0;
-    }
-    .line:last-child {
-      border: 0;
-    }
-    #detail h2 {
-      margin: 8px 0;
-    }
-    .legend {
-      color: #146b66;
-      font-weight: 600;
-    }
-    @media (max-width: 900px) {
-      #workspace {
-        grid-template-columns: 1fr;
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>知识地图 · Quartz</title>
+    <style>
+      * {
+        box-sizing: border-box;
       }
-      aside {
-        position: static;
-        max-height: none;
+      :root {
+        color-scheme: dark;
+        --bg: #131c21;
+        --panel: #1b262d;
+        --rail: #10181d;
+        --text: #e8eff1;
+        --quiet: #9db2bc;
+        --line: #314148;
+        --mint: #77e2c1;
+        --blue: #90b5fa;
+        --gold: #e8b96a;
+        --wash: #203d3a;
+        --w: 316px;
+        --read: 390px;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.55 system-ui,
+          sans-serif;
+        display: flex;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      button,
+      select,
+      input,
+      a {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        outline-offset: 2px;
+        min-width: 0;
+        border-radius: 6px;
+      }
+      button,
+      select,
+      a,
+      summary {
+        cursor: pointer;
+      }
+      button,
+      select,
+      .row,
+      header,
+      footer,
+      .tools,
+      .bar,
+      .rail {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      button,
+      select {
+        padding: 7px 10px;
+        font-size: 13px;
+      }
+      button:hover,
+      summary:hover,
+      a:hover {
+        color: var(--mint);
+        background: var(--wash);
+      }
+      :focus-visible {
+        outline: 2px solid var(--mint);
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      select {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        max-width: 100%;
+      }
+      small,
+      footer,
+      .muted {
+        color: var(--quiet);
+        font-size: 12px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 19px;
+        letter-spacing: 1px;
+      }
+      h2 {
+        font-size: 21px;
+        margin: 10px 0;
+      }
+      h3 {
+        font-size: 14px;
+        margin: 16px 0 6px;
+        color: var(--mint);
+      }
+      p {
+        margin: 6px 0 12px;
+        white-space: pre-wrap;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .fill {
+        flex: 1;
+      }
+      .rail {
+        flex-direction: column;
+        flex: none;
+        width: 56px;
+        padding: 20px 0 14px;
+        background: var(--rail);
+        border-right: 1px solid var(--line);
+        gap: 12px;
+        z-index: 7;
+      }
+      .rail button {
+        padding: 10px;
+        color: var(--quiet);
+      }
+      .icon {
+        width: 19px;
+        height: 19px;
+        stroke: currentColor;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 1.65;
+        flex: none;
+      }
+      #brand {
+        color: var(--mint);
+        margin-bottom: 14px;
+      }
+      #brand .icon {
+        width: 27px;
+        height: 27px;
+      }
+      button[aria-pressed="true"],
+      .active,
+      .rail .active {
+        color: var(--mint);
+        background: var(--wash);
+      }
+      aside,
+      #reader {
+        background: var(--panel);
+        width: var(--w);
+        flex: none;
+        border-right: 1px solid var(--line);
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        z-index: 4;
+      }
+      .handle {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        right: -3px;
+        width: 6px;
+        cursor: col-resize;
+        touch-action: none;
+        z-index: 4;
+      }
+      .handle:hover {
+        background: var(--mint);
+        opacity: 0.4;
+      }
+      #reader {
+        width: var(--read);
+        border-left: 1px solid var(--line);
+        z-index: 5;
+      }
+      #reader .handle {
+        left: -3px;
+      }
+      #reader.wide {
+        position: absolute;
+        inset: 0 0 0 56px;
+        width: auto;
+        padding-inline: max(0px, calc((100vw - 850px) / 2));
+      }
+      .pad {
+        padding: 16px 16px 10px;
+      }
+      .search {
+        background: var(--bg);
+        padding: 7px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        margin-top: 12px;
+        color: var(--quiet);
+      }
+      #query {
+        width: 100%;
+        color: var(--text);
+        font-size: 13px;
+      }
+      .search:focus-within {
+        border-color: var(--mint);
+      }
+      kbd {
+        border: 1px solid var(--line);
+        padding: 0 5px;
+        font-size: 11px;
+      }
+      #directory,
+      #detail,
+      #article {
+        overflow: auto;
+        padding: 0 15px 16px;
+        flex: 1;
+        overflow-wrap: anywhere;
+        scrollbar-width: thin;
+      }
+      #article {
+        padding: 0 24px 30px;
+        line-height: 1.85;
+        font-size: 16px;
+      }
+      #article h3 {
+        font-size: 17px;
+      }
+      #article p {
+        margin: 10px 0 16px;
+      }
+      #detail a,
+      #article a {
+        display: block;
+        color: var(--blue);
+        margin: 9px 0;
+      }
+      .primary {
+        justify-content: center;
+        background: var(--mint);
+        color: #10241e;
+        font-weight: 650;
+        width: 100%;
+        margin: 14px 0;
+      }
+      .tools {
+        flex-wrap: wrap;
+      }
+      .tools button,
+      .tools select {
+        border: 1px solid var(--line);
+        font-size: 12px;
+      }
+      .item {
+        width: 100%;
+        justify-content: flex-start;
+        text-align: left;
+        flex-wrap: wrap;
+        overflow-wrap: anywhere;
+        gap: 2px 8px;
+      }
+      .item small {
+        display: block;
+        width: 100%;
+        font-size: 11px;
+      }
+      #results .item small {
+        margin-left: 22px;
+      }
+      #results .item {
+        padding: 7px 8px;
+      }
+      #results .item:before {
+        content: attr(data-symbol);
+        color: var(--quiet);
+        width: 14px;
+      }
+      summary {
+        padding: 8px 4px;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+      }
+      summary:before {
+        content: "›";
+        font-size: 18px;
+        line-height: 1;
+        color: var(--quiet);
+        width: 12px;
+        text-align: center;
+      }
+      details[open] > summary:before {
+        transform: rotate(90deg);
+      }
+      summary small {
+        margin-left: auto;
+        font: 11px monospace;
+      }
+      details > div {
+        border-left: 1px solid var(--line);
+        margin-left: 10px;
+        padding-left: 7px;
+      }
+      #directory select {
+        flex: 1;
+        width: 0;
+      }
+      #results {
+        padding-top: 13px;
+      }
+      #results > small {
+        display: block;
+        margin: 0 4px 9px;
+      }
+      #choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 6px;
+      }
+      .chip {
+        color: var(--mint);
+        background: var(--wash);
+        padding: 3px 7px;
+        font-size: 12px;
+      }
+      #library {
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
       }
       main {
-        padding: 16px 3vw;
+        flex: 1;
+        min-width: 0;
+        position: relative;
+        display: flex;
+        flex-direction: column;
       }
-      section,
-      aside {
-        padding: 12px;
+      header,
+      footer,
+      .bar {
+        padding: 0 18px;
+        background: var(--panel);
+        flex: none;
+        border-bottom: 1px solid var(--line);
       }
-      nav {
+      header {
+        height: 60px;
+        overflow-x: auto;
+      }
+      #tabs {
+        display: flex;
         gap: 5px;
       }
-      nav button {
-        font-size: 14px;
+      #tabs button {
+        white-space: nowrap;
+        font-weight: 550;
+        padding: 8px 13px;
+      }
+      .bar {
+        padding-block: 9px;
+        background: var(--bg);
+        flex-wrap: wrap;
+        min-height: 54px;
+      }
+      #filters {
+        flex: 1;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+      #filters select {
+        font-size: 12px;
+        max-width: 200px;
+        padding: 5px 7px;
       }
       #canvas {
-        min-height: 240px;
+        flex: 1;
+        overflow: auto;
+        position: relative;
+        background: radial-gradient(#304149 0.75px, transparent 0.95px) 0 0/23px 23px;
+        touch-action: none;
+        cursor: grab;
+        scrollbar-width: thin;
+      }
+      #canvas:active {
+        cursor: grabbing;
+      }
+      svg[data-map] {
+        display: block;
+        margin: auto;
+        max-width: none;
+      }
+      svg text {
+        fill: var(--text);
+        font: 14px system-ui;
+        pointer-events: none;
+      }
+      svg .cap {
+        font: 12px system-ui;
+        fill: var(--quiet);
+      }
+      svg .code {
+        font: 11px monospace;
+        fill: var(--mint);
+        letter-spacing: 1.4px;
+      }
+      svg [role="button"] {
+        cursor: pointer;
+        outline: 0;
+      }
+      svg [role="button"]:is(:hover, :focus-visible) .frame {
+        stroke: var(--mint);
+        stroke-width: 2;
+      }
+      .far .cap,
+      .far .sub,
+      .near .sub {
+        display: none;
+      }
+      #output {
+        max-height: 26vh;
+        overflow: auto;
+        padding: 5px 18px 12px;
+        border-top: 1px solid var(--line);
+        background: var(--panel);
+      }
+      #output h3 {
+        margin: 7px 0;
+      }
+      #output .item {
+        display: inline-flex;
+        width: min(100%, 325px);
+        vertical-align: top;
+      }
+      footer {
+        min-height: 40px;
+        border-top: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      footer button {
+        padding: 5px 7px;
+      }
+      #legend {
+        flex: 1;
+      }
+      #zoom {
+        font-family: monospace;
+      }
+      #notice,
+      #storage {
+        color: var(--gold);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      #notice:not(:empty) {
+        padding: 6px 16px;
+      }
+      #storage:not(:empty) {
+        padding: 8px;
       }
       .empty {
-        padding: 34px 12px;
+        max-width: 420px;
+        text-align: center;
+        margin: 14vh auto;
+        padding: 16px;
+        color: var(--quiet);
       }
-    }
-  </style>
-  <main>
-    <header>
-      <div>
-        <small>QUARTZ　 /　学习与研究</small>
-        <h1>知识地图</h1>
-      </div>
-      <div class="row">
-        <span id="status"></span><button id="load">临时加载数据</button
-        ><input hidden type="file" id="files" accept=".json" multiple />
-      </div>
-    </header>
-    <nav id="tabs" aria-label="地图视图"></nav>
-    <div class="row">
-      <input
-        type="search"
-        id="query"
-        placeholder="搜索名称、别名或 ID"
-        aria-label="搜索知识库"
-      /><select id="type" aria-label="实体类型"></select
-      ><button id="back">返回上一步</button><button id="reset">重置视野</button>
-    </div>
-    <div id="results" aria-live="polite"></div>
-    <div id="choices" class="row"></div>
-    <div id="notice" role="alert"></div>
-    <div id="workspace">
-      <section>
-        <div id="filters" class="row"></div>
-        <div class="tools">
-          <h2 id="heading"></h2>
-          <small id="hint"></small><button id="minus" aria-label="缩小">−</button
-          ><button id="zoom">100%</button><button id="plus" aria-label="放大">+</button>
+      .empty svg {
+        width: 110px;
+      }
+      .empty h2 {
+        color: var(--text);
+      }
+      #drawer {
+        position: absolute;
+        left: 60px;
+        bottom: 10px;
+        z-index: 9;
+        padding: 12px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        box-shadow: 0 12px 50px #0006;
+        border-radius: 8px;
+      }
+      #drawer button {
+        width: 100%;
+      }
+      @media (max-width: 1220px) {
+        :root {
+          --w: 278px;
+        }
+        #tabs button {
+          padding: 8px;
+        }
+        #reader {
+          position: absolute;
+          inset: 0 0 0 auto;
+          max-width: calc(100% - 56px);
+        }
+      }
+      @media (max-width: 850px) {
+        aside {
+          position: absolute;
+          left: 56px;
+          top: 0;
+          bottom: 0;
+          max-width: calc(100% - 56px);
+          box-shadow: 15px 0 25px #0005;
+        }
+        header,
+        footer,
+        .bar {
+          padding-inline: 8px;
+        }
+        #legend {
+          display: none;
+        }
+        #reader {
+          width: calc(100% - 56px);
+        }
+        .bar {
+          max-height: 24vh;
+          overflow: auto;
+        }
+        #filters select {
+          max-width: 135px;
+        }
+        #output .item {
+          width: 100%;
+        }
+      }
+
+      .current {
+        max-width: 180px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: block;
+        color: var(--mint);
+      }
+      svg .dim {
+        opacity: 0.18;
+      }
+      svg .lit .frame {
+        stroke: var(--mint);
+        fill: #203737;
+      }
+      svg .route-active {
+        stroke: var(--mint);
+        stroke-width: 2.3px;
+      }
+      #article p,
+      #detail p {
+        overflow-wrap: anywhere;
+      }
+      #legend {
+        min-width: 120px;
+      }
+      #canvas {
+        overscroll-behavior: contain;
+      }
+      @media (max-width: 850px) {
+        #tabs button {
+          padding: 8px 10px;
+        }
+        header {
+          height: 50px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="rail" id="rail" aria-label="工作区"></nav>
+    <aside id="side">
+      <div class="pad">
+        <div class="row">
+          <h1 id="heading" class="fill">知识索引</h1>
+          <button id="hide" aria-label="收起索引">◧</button>
         </div>
-        <div id="canvas"></div>
-        <div id="output"></div>
-      </section>
-      <aside id="detail"></aside>
-    </div>
-    <details class="settings">
-      <summary>数据与个人进度</summary>
-      <p>
-        临时加载时选择全部七份 JSON，或选择导出的
-        knowledgeIndex.json。数据仅在当前页面使用，刷新恢复本站内容。进度导出请保存到仓库外的
-        progress/ 目录。
-      </p>
-      <div class="row">
-        <button id="export">导出进度</button><button id="import">导入进度</button
-        ><input type="file" id="progress" hidden accept=".json" /><small id="storage"></small>
+        <label class="search row"
+          ><span>⌕</span
+          ><input
+            id="query"
+            type="search"
+            placeholder="搜索名称、缩写或 ID"
+            aria-label="搜索"
+          /><kbd>/</kbd></label
+        >
       </div>
-    </details>
-  </main>
-  <script type="application/json" id="index">
-    <!--DATA-->
-  </script>
-  <script>
-    <!--APP-->
-  </script>
+      <section id="directory">
+        <div class="row">
+          <select id="axis" aria-label="索引方式"></select
+          ><button id="lock" title="锁定索引">锁定</button>
+        </div>
+        <div class="row" style="margin-top: 8px">
+          <select id="type" aria-label="对象类型"></select
+          ><button id="collapse">收起全部</button>
+        </div>
+        <div id="choices"></div>
+        <div id="results"></div>
+      </section>
+      <article id="detail" hidden></article>
+      <small id="storage"></small><small id="library"></small>
+      <div class="handle"></div>
+    </aside>
+    <main>
+      <header><div id="tabs"></div></header>
+      <div class="bar">
+        <button id="back" title="返回原视野">←</button>
+        <div id="filters" class="row"></div>
+        <button id="lines" aria-pressed="true">连线</button><button id="reset">全图</button>
+      </div>
+      <div id="notice" role="status"></div>
+      <div id="canvas" tabindex="0" aria-label="地图画布"></div>
+      <section id="output" hidden></section>
+      <footer>
+        <span id="legend"></span><button id="list">清单</button
+        ><button id="minus" aria-label="缩小">−</button><button id="zoom">100%</button
+        ><button id="plus" aria-label="放大">＋</button>
+      </footer>
+    </main>
+    <section id="reader" hidden>
+      <div class="row pad">
+        <span class="fill muted">深度阅读</span><button id="wide">全屏</button
+        ><button id="close">关闭</button>
+      </div>
+      <article id="article"></article>
+      <div class="handle"></div>
+    </section>
+    <div id="drawer" hidden>
+      <button id="load">临时加载本地数据</button
+      ><input type="file" id="files" hidden multiple accept=".json,.jsonl" /><button id="export">
+        导出进度</button
+      ><button id="import">导入进度</button
+      ><input type="file" id="progress" hidden accept=".json" />
+    </div>
+    <script type="application/json" id="index">
+      <!--DATA-->
+    </script>
+    <script>
+      <!--APP-->
+    </script>
+  </body>
 </html>

@@ -5,9 +5,18 @@ import { indexGraph, tables, type Collections, type Article } from "../ai-map/gr
 import type { BuildCtx } from "./util/ctx"
 import type { ProcessedContent } from "./plugins/vfile"
 
-import { dataFiles } from "./localData"
+import { readV3 } from "../ai-map/v3"
+import { dataFiles, v3Inputs, hasV3 } from "./localData"
 
-export const mapInputs = [...dataFiles, "ai-map/map/page.html", "ai-map/map/app.js"]
+export const mapInputs = [
+  ...dataFiles,
+  ...v3Inputs,
+  "ai-map/graph.ts",
+  "ai-map/v3.ts",
+  "ai-map/map/views.js",
+  "ai-map/map/page.html",
+  "ai-map/map/app.js",
+]
 
 export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
   const reserved = ["map.html", "static/knowledgeIndex.json"]
@@ -29,15 +38,7 @@ export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
       ids: d.frontmatter.knowledgeIds as string[],
     })
   }
-  const data = {} as Collections
-  for (const [i, table] of tables.entries()) {
-    const name = dataFiles[i]
-    try {
-      data[table] = JSON.parse(await fs.readFile(name, "utf8"))
-    } catch (err) {
-      throw new Error(name + ": " + String(err))
-    }
-  }
+  const data = await loadMapData()
   const graph = indexGraph(data, articles)
   const json = JSON.stringify({ data, articles, search: Object.fromEntries(graph.search) })
   const bundle = await build({
@@ -54,4 +55,28 @@ export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
   await fs.mkdir(path.join(output, "static"), { recursive: true })
   await fs.writeFile(path.join(output, reserved[1]), json)
   await fs.writeFile(path.join(output, reserved[0]), page)
+}
+
+async function loadMapData() {
+  if (hasV3()) {
+    const files = new Map<string, string>()
+    for (const f of v3Inputs) {
+      try {
+        files.set(path.basename(f), await fs.readFile(f, "utf8"))
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+      }
+    }
+    return readV3(files)
+  }
+  const data = {} as Collections
+  for (const [i, table] of tables.entries()) {
+    const name = dataFiles[i]
+    try {
+      data[table] = JSON.parse(await fs.readFile(name, "utf8"))
+    } catch (err) {
+      throw new Error(name + ": " + String(err))
+    }
+  }
+  return data
 }
