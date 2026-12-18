@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { build } from "esbuild"
-import { indexGraph, tables, type Collections, type Article } from "../ai-map/graph"
+import { indexArticles, indexGraph, tables, type Collections, type Article } from "../ai-map/graph"
 import type { BuildCtx } from "./util/ctx"
 import type { ProcessedContent } from "./plugins/vfile"
 
@@ -18,8 +18,21 @@ export const mapInputs = [
   "ai-map/map/app.js",
 ]
 
-export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
-  const reserved = ["map.html", "static/knowledgeIndex.json"]
+const reserved = ["map.html", "static/knowledgeIndex.json", "static/mapArticles.json"]
+const dataPaths = new Set([...dataFiles, ...v3Inputs].map((file) => path.resolve(file)))
+type Preview = {
+  frontend: string
+  nodes: ReturnType<typeof indexGraph>["nodes"]
+  articles: Article[]
+  version: string
+}
+const previews = new WeakMap<BuildCtx, Preview>()
+
+export async function writeMap(
+  ctx: BuildCtx,
+  content: ProcessedContent[],
+  changes = new Set<string>(),
+) {
   for (const slug of [
     ...ctx.allSlugs,
     ...ctx.allFiles,
@@ -28,33 +41,89 @@ export async function writeMap(ctx: BuildCtx, content: ProcessedContent[]) {
     if (slug === "map" || reserved.includes(String(slug)))
       throw new Error("知识地图输出路径冲突 " + slug)
   }
+  const output = ctx.argv.output
+  const live = ctx.argv.serve
+  const previous = live ? previews.get(ctx) : undefined
+  const changed = [...changes]
+  const frontend = !previous || changed.some((file) => !dataPaths.has(file))
+  const refreshData = !previous || changed.some((file) => dataPaths.has(file))
   const articles: Article[] = []
+  let metadataChanged = false
   for (const [, file] of content) {
     const d = file.data
-    if (d.unlisted || d.encrypted || !d.slug || d.frontmatter?.knowledgeIds === undefined) continue
-    articles.push({
-      slug: d.slug,
-      title: String(d.frontmatter.title ?? d.slug),
-      ids: d.frontmatter.knowledgeIds as string[],
-    })
+    const ids = d.frontmatter?.knowledgeIds as string[] | undefined
+    if (d.unlisted || d.encrypted || !d.slug || ids === undefined) continue
+    const title = String(d.frontmatter?.title ?? d.slug)
+    const old = previous?.articles[articles.length]
+    if (
+      old &&
+      old.slug === d.slug &&
+      old.title === title &&
+      Array.isArray(ids) &&
+      ids.length === old.ids.length &&
+      ids.every((id, i) => id === old.ids[i])
+    ) {
+      articles.push(old)
+    } else {
+      articles.push({ slug: d.slug, title, ids })
+      metadataChanged = true
+    }
   }
-  const data = await loadMapData()
-  const graph = indexGraph(data, articles)
-  const json = JSON.stringify({ data, articles, search: Object.fromEntries(graph.search) })
+  if (
+    previous &&
+    !frontend &&
+    !refreshData &&
+    !metadataChanged &&
+    articles.length === previous.articles.length
+  )
+    return "content"
+  await fs.mkdir(path.join(output, "static"), { recursive: true })
+  let nodes = previous?.nodes
+  let version = previous?.version
+  let json = ""
+  if (refreshData) {
+    const data = await loadMapData()
+    const graph = indexGraph(data, articles)
+    nodes = graph.nodes
+    version = ctx.buildId
+    json = JSON.stringify({
+      data,
+      articles: live ? undefined : articles,
+      search: Object.fromEntries(graph.search),
+    })
+  } else if (nodes) indexArticles(nodes, articles)
+  if (!nodes || !version) throw Error("地图索引尚未初始化")
+  if (frontend) {
+    const page = await mapPage(
+      live ? JSON.stringify({ wsPort: ctx.argv.wsPort, frontend: ctx.buildId }) : json,
+    )
+    await fs.writeFile(path.join(output, reserved[0]), page)
+  }
+  if (refreshData) await fs.writeFile(path.join(output, reserved[1]), json)
+  if (live) {
+    const manifest = {
+      version,
+      articles,
+      frontend: !previous || frontend ? ctx.buildId : previous.frontend,
+    }
+    await fs.writeFile(path.join(output, reserved[2]), JSON.stringify(manifest))
+    previews.set(ctx, { nodes, ...manifest })
+  }
+  return "rebuild"
+}
+
+async function mapPage(json: string) {
   const bundle = await build({
     entryPoints: ["ai-map/map/app.js"],
     write: false,
     bundle: true,
+    format: "esm",
     minify: true,
     platform: "browser",
   })
-  const page = (await fs.readFile("ai-map/map/page.html", "utf8"))
+  return (await fs.readFile("ai-map/map/page.html", "utf8"))
     .replace("<!--DATA-->", () => json.replaceAll("<", "\\u003c"))
     .replace("<!--APP-->", () => bundle.outputFiles[0].text)
-  const output = ctx.argv.output
-  await fs.mkdir(path.join(output, "static"), { recursive: true })
-  await fs.writeFile(path.join(output, reserved[1]), json)
-  await fs.writeFile(path.join(output, reserved[0]), page)
 }
 
 async function loadMapData() {

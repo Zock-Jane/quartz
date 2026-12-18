@@ -109,6 +109,20 @@ function validateDiagram(graph: Row, label: string, nodes: Map<string, Row>) {
   }
 }
 
+export function indexArticles(nodes: Map<string, Row>, articles: Article[]) {
+  const pages = new Map<string, Article[]>()
+  for (const article of articles) {
+    check(Array.isArray(article.ids), article.slug + " knowledgeIds 需要数组")
+    for (const id of new Set(article.ids)) {
+      check(nodes.has(id), article.slug + " 未知 knowledgeId " + id)
+      const list = pages.get(id) ?? []
+      list.push(article)
+      pages.set(id, list)
+    }
+  }
+  return pages
+}
+
 export function indexGraph(
   data: Collections & { v3?: { paths: Record<string, Row[]>; evolution: Row[] } },
   articles: Article[] = [],
@@ -118,7 +132,6 @@ export function indexGraph(
   const outgoing = new Map<string, Row[]>()
   const incoming = new Map<string, Row[]>()
   const groups = new Map<string, string[]>()
-  const pages = new Map<string, Article[]>()
   const search = new Map<string, string>()
   function append<T>(map: Map<string, T[]>, id: string, item: T) {
     if (!map.has(id)) map.set(id, [])
@@ -261,13 +274,7 @@ export function indexGraph(
     append(outgoing, edge.from, edge)
     append(incoming, edge.to, edge)
   }
-  for (const article of articles) {
-    check(Array.isArray(article.ids), article.slug + " knowledgeIds 需要数组")
-    for (const id of new Set(article.ids)) {
-      check(nodes.has(id), article.slug + " 未知 knowledgeId " + id)
-      append(pages, id, article)
-    }
-  }
+  const pages = indexArticles(nodes, articles)
   const closure = buildClosure(outgoing)
   let original: typeof closure | undefined
   function originalClosure(ids: string[], depth: number) {

@@ -134,10 +134,11 @@ type BuildData = {
   mut: Mutex
   contentMap: ContentMap
   changesSinceLastBuild: ChangeRecord
+  mapChanges: Set<string>
   lastBuildMs: number
 }
 
-async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
+async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: (update?: string) => void) {
   const ctx: BuildCtx = {
     buildId: randomIdNonSecure(),
     argv,
@@ -236,7 +237,7 @@ async function startWatching(
   ctx: BuildCtx,
   mut: Mutex,
   initialContent: ProcessedContent[],
-  clientRefresh: () => void,
+  clientRefresh: (update?: string) => void,
 ) {
   const { argv, allFiles } = ctx
 
@@ -265,6 +266,7 @@ async function startWatching(
     ctx,
     mut,
     contentMap,
+    mapChanges: new Set(),
     ignored: (fp) => {
       const pathStr = toPosixPath(fp.toString())
       if (pathStr.startsWith(".git/")) return true
@@ -311,7 +313,10 @@ async function startWatching(
     ignoreInitial: true,
     awaitWriteFinish: { stabilityThreshold: 250 },
   })
-  mapWatcher.on("all", scheduleRebuild)
+  mapWatcher.on("all", (_, file) => {
+    buildData.mapChanges.add(path.resolve(file))
+    scheduleRebuild()
+  })
 
   const recordChange = (fp: string, type: ChangeEvent["type"]) => {
     const relativePath = toPosixPath(
@@ -390,7 +395,11 @@ async function startWatching(
   }
 }
 
-async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildData: BuildData) {
+async function rebuild(
+  changes: ChangeEvent[],
+  clientRefresh: (update?: string) => void,
+  buildData: BuildData,
+) {
   const { ctx, contentMap, mut, changesSinceLastBuild } = buildData
   const { argv, cfg } = ctx
 
@@ -563,21 +572,29 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       }
     }
 
-    await writeMap(ctx, processedFiles)
+    let update
+    const changed = buildData.mapChanges
+    buildData.mapChanges = new Set()
+    try {
+      update = await writeMap(ctx, processedFiles, changed)
+    } catch (error) {
+      for (const file of changed) buildData.mapChanges.add(file)
+      throw error
+    }
     console.log(
       `Emitted ${emittedFiles} files to \`${argv.output}\` in ${perf.timeSince("rebuild")}`,
     )
     console.log(styleText("green", `Done rebuilding in ${perf.timeSince()}`))
     clearChangeRecord(changesSinceLastBuild)
     changes.splice(0, numChangesInBuild)
-    clientRefresh()
+    clientRefresh(update)
   } finally {
     await closeBuildPool()
     release()
   }
 }
 
-export default async (argv: Argv, mut: Mutex, clientRefresh: () => void) => {
+export default async (argv: Argv, mut: Mutex, clientRefresh: (update?: string) => void) => {
   try {
     return await buildQuartz(argv, mut, clientRefresh)
   } catch (err) {

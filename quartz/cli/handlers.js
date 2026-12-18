@@ -476,8 +476,8 @@ export async function handleBuild(argv) {
 
   let clientRefresh = () => {}
   if (argv.serve) {
-    const connections = []
-    clientRefresh = () => connections.forEach((conn) => conn.send("rebuild"))
+    const connections = new Set()
+    clientRefresh = (update = "rebuild") => connections.forEach((conn) => conn.send(update))
 
     if (argv.baseDir !== "" && !argv.baseDir.startsWith("/")) {
       argv.baseDir = "/" + argv.baseDir
@@ -593,8 +593,9 @@ export async function handleBuild(argv) {
       }
       throw err
     })
-    server.listen(argv.port)
-    const wss = new WebSocketServer({ port: argv.wsPort })
+    const host = argv.remoteDevHost ? undefined : "127.0.0.1"
+    server.listen(argv.port, host)
+    const wss = new WebSocketServer({ port: argv.wsPort, host })
     wss.on("error", (err) => {
       if (err.code === "EADDRINUSE") {
         console.error(
@@ -604,7 +605,10 @@ export async function handleBuild(argv) {
       }
       throw err
     })
-    wss.on("connection", (ws) => connections.push(ws))
+    wss.on("connection", (ws) => {
+      connections.add(ws)
+      ws.on("close", () => connections.delete(ws))
+    })
     console.log(
       styleText(
         "cyan",

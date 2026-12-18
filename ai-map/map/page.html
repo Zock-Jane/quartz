@@ -21,7 +21,6 @@
         --gold: #e8b96a;
         --wash: #203d3a;
         --w: 316px;
-        --read: 390px;
       }
       body {
         margin: 0;
@@ -160,8 +159,7 @@
         color: var(--mint);
         background: var(--wash);
       }
-      aside,
-      #reader {
+      aside {
         background: var(--panel);
         width: var(--w);
         flex: none;
@@ -184,20 +182,6 @@
       .handle:hover {
         background: var(--mint);
         opacity: 0.4;
-      }
-      #reader {
-        width: var(--read);
-        border-left: 1px solid var(--line);
-        z-index: 5;
-      }
-      #reader .handle {
-        left: -3px;
-      }
-      #reader.wide {
-        position: absolute;
-        inset: 0 0 0 56px;
-        width: auto;
-        padding-inline: max(0px, calc((100vw - 850px) / 2));
       }
       .pad {
         padding: 16px 16px 10px;
@@ -224,16 +208,166 @@
         font-size: 11px;
       }
       #directory,
-      #detail,
-      #article {
+      #detail {
         overflow: auto;
         padding: 0 15px 16px;
         flex: 1;
         overflow-wrap: anywhere;
         scrollbar-width: thin;
       }
+      #canvas.reading,
+      #canvas.reading:active {
+        background: var(--bg);
+        cursor: auto;
+        touch-action: pan-x pan-y pinch-zoom;
+        overflow-anchor: none;
+        scrollbar-gutter: stable;
+        user-select: text;
+      }
+      #article,
+      .chronicle {
+        max-width: 850px;
+        margin: auto;
+        padding: 32px clamp(18px, 4vw, 56px) 90px;
+        overflow-wrap: anywhere;
+      }
+      #article h2 {
+        font-size: clamp(23px, 3vw, 32px);
+        line-height: 1.35;
+        margin: 12px 0;
+      }
+      #article h3 {
+        border-top: 1px solid var(--line);
+        padding-top: 20px;
+        margin: 32px 0 12px;
+        scroll-margin-top: 16px;
+      }
+      #article summary {
+        color: var(--mint);
+        cursor: pointer;
+      }
+      .study-fields {
+        margin: 0;
+      }
+      .study-fields dt {
+        font-size: 14px;
+        color: var(--mint);
+        margin-top: 16px;
+      }
+      .study-fields dd {
+        margin: 4px 0;
+        white-space: pre-wrap;
+      }
+      .study-fields pre {
+        background: var(--rail);
+        padding: 16px;
+        border-radius: 6px;
+        overflow: auto;
+        font: 14px/1.7 monospace;
+      }
+      .node-diagram {
+        overflow: auto;
+        background: var(--panel);
+        border: 1px solid var(--line);
+      }
+      .chronicle {
+        max-width: 990px;
+        padding-top: 0;
+      }
+      .chronicle h2 {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        margin: 0;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+        padding: 14px 0;
+        color: var(--mint);
+        font: 600 18px/1.25 monospace;
+      }
+      .moment {
+        display: grid;
+        grid-template-columns: 112px 1fr;
+      }
+      .stamp {
+        font: 14px/24px monospace;
+        color: var(--quiet);
+        padding-top: 22px;
+      }
+      .moment-body {
+        min-width: 0;
+        position: relative;
+        border-left: 1px solid var(--line);
+        padding: 18px 16px 24px 26px;
+        line-height: 1.75;
+      }
+      .moment-body::before {
+        content: "";
+        position: absolute;
+        top: 29px;
+        left: -5px;
+        width: 7px;
+        height: 7px;
+        border: 1px solid var(--mint);
+        background: var(--bg);
+        border-radius: 50%;
+      }
+      .selected .moment-body {
+        background: var(--wash);
+      }
+      .selected .moment-body::before {
+        background: var(--mint);
+      }
+      .moment-top,
+      .moment-links {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .moment-top {
+        justify-content: space-between;
+      }
+      .moment-top .moment-title {
+        padding: 0;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.55;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .moment-top .read-action {
+        color: var(--mint);
+      }
+      .moment-body small {
+        color: var(--quiet);
+      }
+      .moment-body p {
+        margin: 8px 0;
+      }
+      .moment-links button {
+        font-size: 12px;
+        color: var(--blue);
+        border: 1px solid var(--line);
+        white-space: normal;
+        text-align: left;
+      }
+      @media (max-width: 850px) {
+        .moment {
+          display: block;
+        }
+        .stamp {
+          padding-top: 16px;
+        }
+        .moment-body {
+          padding: 8px 6px 16px 16px;
+        }
+        .moment-body::before {
+          top: 18px;
+        }
+      }
       #article {
-        padding: 0 24px 30px;
         line-height: 1.85;
         font-size: 16px;
       }
@@ -407,6 +541,29 @@
         margin: auto;
         max-width: none;
       }
+      #canvas:has(.panorama) {
+        overflow: hidden;
+        background-image: radial-gradient(ellipse at 46% 42%, #1b2c31 0%, #131c21 78%);
+      }
+      svg.panorama {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        user-select: none;
+      }
+      .atlas-point text {
+        paint-order: stroke;
+        stroke: var(--bg);
+        stroke-width: 4px;
+        stroke-linejoin: round;
+      }
+      .atlas-point:is(:hover, :focus-visible) text {
+        fill: var(--mint) !important;
+      }
+      .atlas-point:is(:hover, :focus-visible) .frame {
+        filter: drop-shadow(0 0 5px var(--mint));
+      }
       svg text {
         fill: var(--text);
         font: 14px system-ui;
@@ -509,11 +666,6 @@
         #tabs button {
           padding: 8px;
         }
-        #reader {
-          position: absolute;
-          inset: 0 0 0 auto;
-          max-width: calc(100% - 56px);
-        }
       }
       @media (max-width: 850px) {
         aside {
@@ -531,9 +683,6 @@
         }
         #legend {
           display: none;
-        }
-        #reader {
-          width: calc(100% - 56px);
         }
         .bar {
           max-height: 24vh;
@@ -583,6 +732,24 @@
         header {
           height: 50px;
         }
+      }
+      .reading-frame {
+        display: block;
+        width: 100%;
+        height: 65vh;
+        border: 0;
+        background: white;
+        border-radius: 5px;
+      }
+      #article .reading-links {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      #article .reading-links select {
+        max-width: 100%;
       }
     </style>
   </head>
@@ -636,14 +803,6 @@
         ><button id="plus" aria-label="放大">＋</button>
       </footer>
     </main>
-    <section id="reader" hidden>
-      <div class="row pad">
-        <span class="fill muted">深度阅读</span><button id="wide">全屏</button
-        ><button id="close">关闭</button>
-      </div>
-      <article id="article"></article>
-      <div class="handle"></div>
-    </section>
     <div id="drawer" hidden>
       <button id="load">临时加载本地数据</button
       ><input type="file" id="files" hidden multiple accept=".json,.jsonl" /><button id="export">
@@ -654,7 +813,7 @@
     <script type="application/json" id="index">
       <!--DATA-->
     </script>
-    <script>
+    <script type="module">
       <!--APP-->
     </script>
   </body>

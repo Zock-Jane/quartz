@@ -1,3 +1,191 @@
+// World positions are independent of zoom, viewport and reading panels.
+const overviewLayouts = new WeakMap()
+function layoutOverview(graph, mode, raw) {
+  if (!overviewLayouts.has(graph)) overviewLayouts.set(graph, new Map())
+  const cache = overviewLayouts.get(graph)
+  const key = mode + raw
+  if (cache.has(key)) return cache.get(key)
+  const links = raw ? graph.rawOut : graph.outgoing
+  const reverse = raw ? graph.rawIn : graph.incoming
+  const records = [...graph.nodes.values()].sort((a, b) => a.id.localeCompare(b.id))
+  const roots = records.filter((n) => n.kind === mode)
+  const points = new Map(),
+    hubs = [],
+    pairs = new Map(),
+    cells = new Map()
+  const members = new Map(),
+    groups = new Map()
+  let other
+  const golden = Math.PI * (3 - Math.sqrt(5))
+  function phase(id) {
+    let hash = 0
+    for (const c of id) hash = Math.imul(hash ^ c.codePointAt(0), 16777619)
+    return ((hash >>> 0) / 4294967296) * Math.PI * 2
+  }
+  function hub(id, label) {
+    const p = { id, label, level: 0, children: [], index: hubs.length }
+    hubs.push(p)
+    if (id) points.set(id, p)
+    return p
+  }
+  for (const n of roots) hub(n.id, n.title)
+  if (!roots.length && mode === "domain") other = hub(null, "未分类")
+  for (const n of records) {
+    if (points.has(n.id) || ["domain", "task"].includes(n.kind)) continue
+    const parents = [...new Set(n[mode + "Ids"] ?? [])].map((id) => points.get(id)).filter(Boolean)
+    if (!parents.length && (mode === "task" || (n.table !== "concepts" && roots.length))) continue
+    if (!parents.length) parents.push((other ??= hub(null, "未分类")))
+    members.set(n.id, parents)
+    for (const parent of parents) parent.children.push(n.id)
+  }
+  function connect(a, b) {
+    if (a === b) return
+    if (a.index > b.index) [a, b] = [b, a]
+    const k = a.index + ":" + b.index
+    if (!pairs.has(k)) pairs.set(k, { a, b, weight: 0 })
+    pairs.get(k).weight++
+  }
+  for (const [id, parents] of members) {
+    for (const a of parents) {
+      for (const b of parents) if (a.index < b.index) connect(a, b)
+      for (const e of links.get(id) ?? []) {
+        if (["reference", "implemented_in", "recommended"].includes(e.type)) continue
+        for (const b of members.get(e.to) ?? []) connect(a, b)
+      }
+    }
+  }
+  const routes = [...pairs.values()].sort((a, b) => b.weight - a.weight)
+  for (const p of hubs) {
+    const a = p.index * golden,
+      r = Math.sqrt(p.index) * 118
+    p.x = Math.cos(a) * r * 1.45
+    p.y = Math.sin(a) * r
+  }
+  // Relax only the small set of navigation anchors. Keep isolated hubs apart.
+  for (let pass = 0; pass < 90; pass++) {
+    for (const { a, b, weight } of routes) {
+      const dx = b.x - a.x,
+        dy = b.y - a.y
+      const t =
+        Math.max(0, 1 - 215 / Math.max(1, Math.hypot(dx, dy))) *
+        Math.min(0.09, 0.025 * Math.log2(1 + weight))
+      a.x += dx * t
+      a.y += dy * t
+      b.x -= dx * t
+      b.y -= dy * t
+    }
+    for (let i = 0; i < hubs.length; i++)
+      for (let j = 0; j < i; j++) {
+        const a = hubs[i],
+          b = hubs[j],
+          dx = a.x - b.x,
+          dy = a.y - b.y
+        const distance = Math.hypot(dx / 226, dy / 142)
+        if (distance >= 1) continue
+        const t = ((1 - distance) * 0.52) / Math.max(distance, 0.0001)
+        a.x += dx * t
+        a.y += dy * t
+        b.x -= dx * t
+        b.y -= dy * t
+      }
+  }
+  const mid = (arr) => (Math.min(...arr) + Math.max(...arr)) / 2
+  const ox = mid(hubs.map((p) => p.x)),
+    oy = mid(hubs.map((p) => p.y))
+  function register(p) {
+    const key = Math.floor(p.x / 80) + ":" + Math.floor(p.y / 80)
+    if (!cells.has(key)) cells.set(key, [])
+    cells.get(key).push(p)
+    if (p.id) points.set(p.id, p)
+  }
+  for (const p of hubs) {
+    p.x -= ox
+    p.y -= oy
+    register(p)
+  }
+  const width = Math.max(540, ...hubs.map((p) => Math.abs(p.x) * 2 + 240))
+  const height = Math.max(380, ...hubs.map((p) => Math.abs(p.y) * 2 + 170))
+  function place(id, label, level, parent, i, seed) {
+    const radius = [0, 66, 86, 36, 29][level]
+    const origin = phase(seed) + i * golden
+    const spacing = [0, 44, 31, 14, 9][level]
+    for (let attempt = 0; ; attempt++) {
+      const r = radius * Math.sqrt(1 + i * 0.17 + attempt * 0.09)
+      const a = origin + attempt * golden
+      const x = parent.x + Math.cos(a) * r * 1.23,
+        y = parent.y + Math.sin(a) * r * 0.83
+      let close = false
+      for (
+        let u = Math.floor((x - spacing) / 80);
+        u <= Math.floor((x + spacing) / 80) && !close;
+        u++
+      )
+        for (let v = Math.floor((y - spacing) / 80); v <= Math.floor((y + spacing) / 80); v++)
+          if (cells.get(u + ":" + v)?.some((p) => Math.hypot(p.x - x, p.y - y) < spacing)) {
+            close = true
+            break
+          }
+      if (close) continue
+      const p = { id, label, level, parent, x, y, children: [] }
+      register(p)
+      return p
+    }
+  }
+  for (const h of hubs) {
+    const byBranch = new Map()
+    for (const id of h.children) {
+      const n = graph.nodes.get(id)
+      const branch = n.branch || (h.id ? null : n.kind || n.table)
+      if (!branch || branch === "主干") continue
+      if (!byBranch.has(branch)) byBranch.set(branch, [])
+      byBranch.get(branch).push(id)
+    }
+    let i = 0
+    for (const [label, ids] of byBranch) {
+      const p = place(null, label, 1, h, i++, h.id || "other")
+      p.children = ids
+      for (const id of ids) if (members.get(id)[0] === h) groups.set(id, p)
+    }
+  }
+  const entries = new Set(roots.flatMap((n) => n.entry ?? []))
+  const counts = new Map()
+  function child(n, parent, level) {
+    const i = counts.get(parent) ?? 0
+    counts.set(parent, i + 1)
+    return place(n.id, n.title, level, parent, i, parent.id || parent.label)
+  }
+  for (const level of [2, 3])
+    for (const [id, parents] of members) {
+      const n = graph.nodes.get(id)
+      const early = entries.has(id) || n.intro || mode === "task"
+      if (level !== (early ? 2 : 3)) continue
+      child(n, groups.get(id) || parents[0], level)
+    }
+  // Research objects share identity even when several concepts cite them.
+  function attach(n) {
+    for (const e of [...(reverse.get(n.id) ?? []), ...(links.get(n.id) ?? [])]) {
+      const parent = points.get(e.from === n.id ? e.to : e.from)
+      if (parent) {
+        child(n, parent, 4)
+        return true
+      }
+    }
+    return false
+  }
+  if (mode === "domain" && hubs.length) {
+    let rest = records.filter((n) => !points.has(n.id) && n.kind !== "task")
+    while (rest.length) {
+      const next = rest.filter((n) => !attach(n))
+      if (next.length === rest.length) break
+      rest = next
+    }
+    for (const n of rest) child(n, hubs[0], 4).parent = null
+  }
+  const layout = { points, hubs, routes, cells, width, height }
+  cache.set(key, layout)
+  return layout
+}
+
 export function drawView(ctx) {
   const {
     state: s,
@@ -130,6 +318,7 @@ export function drawView(ctx) {
     filters.append(
       select(title, [["", title], ...options], s[key] || "", (v) => {
         s[key] = v
+        if (s.view === 5) s.startTop = true
         s.page = s.scale = 0
         render()
       }),
@@ -140,194 +329,323 @@ export function drawView(ctx) {
     paginate(output, ids, (id) => item(id, caption?.(id)))
   }
   function overview() {
-    const domains = all.filter((n) => n.kind === "domain"),
-      tasks = all.filter((n) => n.kind === "task")
-    if (chosen) {
+    const mode =
+      chosen?.kind === "domain"
+        ? "domain"
+        : chosen?.kind === "task" || (s.layer === "task" && (!chosen || chosen.taskIds?.length))
+          ? "task"
+          : "domain"
+    for (const [key, title] of [
+      ["domain", "全部领域"],
+      ["task", "任务主线"],
+    ]) {
       filters.append(
-        button("全部领域", () => jump({ id: "" })),
-        el("small", clip(chosen.title, 22)),
+        button(title, () => jump({ id: "", layer: key }), key === mode ? "active" : ""),
       )
-      const ids = new Set([
-        ...(chosen.entry ?? []),
-        ...(graph.groups.get(s.id) ?? []),
-        ...(chosen.domainIds ?? []),
-        ...(chosen.taskIds ?? []),
-      ])
-      const reasons = new Map()
+    }
+    const layout = layoutOverview(graph, mode, s.raw)
+    const { points, hubs, routes, cells, width, height } = layout
+    if (!hubs.length) return empty("暂无入口", "此范围尚未记录可用的导航节点。")
+    const target = points.get(s.id)
+    const near = new Map()
+    if (target) {
+      for (const id of target.children) near.set(id, "分组成员")
       for (const e of [...out(s.id), ...incoming(s.id)]) {
-        const id = e.from === s.id ? e.to : e.from
-        ids.add(id)
-        reasons.set(id, (e.from === s.id ? "→ " : "← ") + labels[e.type] + " · " + labels[e.status])
-      }
-      ids.delete(s.id)
-      const visible = page([...ids], 12)
-      board(1050, 650)
-      card(s.id, 421, 291, kind(chosen), 208)
-      if (!ids.size) text(411, 395, "未记录当前范围的关联", "cap")
-      visible.forEach((id, i) => {
-        const left = i % 2 === 0,
-          x = left ? 45 : 764,
-          y = 62 + Math.floor(i / 2) * 92
-        card(id, x, y, reasons.get(id) || kind(node(id)), 240)
-        const start = [left ? 421 : 629, 321],
-          end = [left ? 285 : 764, y + 30]
-        if (reasons.has(id))
-          link(
-            ...(reasons.get(id).startsWith("←") ? [end, start] : [start, end]),
-            left ? blue : mint,
-          )
-        else
-          path(
-            `M${start}C${left ? 350 : 700} 321 ${left ? 350 : 700} ${y + 30} ${end}`,
-            gray,
-            1.5,
-            true,
-          )
-      })
-      list([...ids], "相邻条目", (id) => reasons.get(id) || kind(node(id)))
-      legend.textContent = "虚线分组 · 箭头按原始关系方向"
-      return
-    }
-    const mode = s.layer || "domain"
-    filters.append(
-      button(
-        "全部领域",
-        () => {
-          s.layer = ""
-          s.page = s.scale = 0
-          render()
-        },
-        mode === "domain" ? "active" : "",
-      ),
-      button(
-        "任务主线",
-        () => {
-          s.layer = "task"
-          s.page = s.scale = 0
-          render()
-        },
-        mode === "task" ? "active" : "",
-      ),
-    )
-    const rows =
-      mode === "task" ? tasks : domains.length ? domains : all.filter((n) => n.table !== "sources")
-    if (!rows.length) return empty("暂无入口", "可从左侧索引选择已有记录。")
-    const entries = page(rows, 24)
-    const col = mode === "task" ? 2 : 4,
-      h = Math.max(592, 150 + Math.ceil(entries.length / col) * 93)
-    board(1090, h)
-    text(36, 44, mode === "task" ? "EMBODIED  /  TASKS" : "ATLAS  /  OVERVIEW", "code")
-    text(36, 82, mode === "task" ? "具身任务与能力" : "全领域知识地图", "", svg, {
-      style: "font-size:25px;font-weight:600",
-    })
-    text(
-      1050,
-      76,
-      rows.length +
-        " 个入口  /  " +
-        all.filter((n) => n.table === "concepts" && !["domain", "task"].includes(n.kind)).length +
-        " 个学习节点",
-      "cap",
-      svg,
-      { "text-anchor": "end" },
-    )
-    const pos = new Map(),
-      connections = new Map(),
-      hubs = new Map(),
-      routes = []
-    entries.forEach((n, i) => {
-      const x = 36 + (i % col) * (1028 / col),
-        y = 127 + Math.floor(i / col) * 93
-      const count = graph.groups.get(n.id)?.length || 0
-      pos.set(n.id, [x - 9, y + 30])
-      const title =
-        mode === "task"
-          ? n.problem
-          : n.branches
-            ? Object.keys(n.branches).length + " 分支"
-            : n.entry?.length + " 个推荐入口"
-      const g = card(
-        n.id,
-        x + 6,
-        y,
-        count + " 项" + (n.entry || n.problem ? "  /  " + title : ""),
-        mode === "task" ? 468 : 220,
-        { icon: mode === "task" ? "◎" : "◈", color: "#476c70" },
-      )
-      hubs.set(n.id, g)
-      svgNode(g, "circle", {
-        cx: -15,
-        cy: 30,
-        r: 5,
-        fill: "#132126",
-        stroke: mint,
-        "stroke-width": 2,
-      })
-      if (mode === "domain" && n.kind === "domain")
-        text(9, 46, n.id.slice(0, 4), "sub", g, { style: "font:9px monospace;fill:" + mint })
-    })
-    if (mode === "domain") {
-      for (const n of all)
-        for (const edge of out(n.id)) {
-          if (["reference", "implemented_in", "recommended"].includes(edge.type)) continue
-          for (const a of n.domainIds ?? [])
-            for (const b of node(edge.to).domainIds ?? []) {
-              if (a === b || !pos.has(a) || !pos.has(b)) continue
-              const key = JSON.stringify([a, b].sort())
-              connections.set(key, (connections.get(key) || 0) + 1)
-            }
-        }
-      for (const [pair, count] of [...connections].sort((a, b) => b[1] - a[1]).slice(0, 30)) {
-        const [a, b] = JSON.parse(pair),
-          [x, y] = pos.get(a),
-          [u, v] = pos.get(b)
-        const z = y + (y <= v ? 1 : -1) * (39 + (routes.length % 5) * 3)
-        const route = path(
-          `M${x} ${y}V${z}H${u}V${v}`,
-          count >= 3 ? "#4e9988" : "#3d586a",
-          count >= 3 ? 2 : 1,
-          false,
-          false,
-          name(a) + " ↔ " + name(b) + " · " + count,
+        const forward = e.from === s.id
+        near.set(
+          forward ? e.to : e.from,
+          (forward ? "→ " : "← ") + labels[e.type] + " · " + labels[e.status],
         )
-        if (route) routes.push({ route, a, b, count })
       }
-    }
-    if (routes.length) {
-      function highlight(id) {
-        const neighbors = new Set([id])
-        let total = 0
-        for (const { route, a, b, count } of routes) {
-          const active = id === a || id === b
-          route.classList.toggle("dim", !!id && !active)
-          route.classList.toggle("route-active", active)
-          if (active) {
-            neighbors.add(a)
-            neighbors.add(b)
-            total += count
+      list([...near.keys()], "相邻条目", (id) => near.get(id))
+    } else
+      list(
+        hubs.flatMap((p) => (p.id ? [p.id] : p.children)),
+        "索引入口",
+      )
+    const layers = ["领域", "分支", "主干", "概念与方法", "研究资料"]
+    if (mode === "task") layers[0] = "任务"
+    const threshold = [1, 1.6, 2.3, 3, 6]
+    const counter = el("small")
+    filters.append(counter)
+    const canvas = ctx.canvas
+    const surface = svgMap(1, 1)
+    surface.classList.add("panorama")
+    let frame = 0,
+      animation = 0
+    const fit = () => Math.min(canvas.clientWidth / width, canvas.clientHeight / height) || 1
+    const measure = document.createElement("canvas").getContext("2d")
+    function paint() {
+      frame = 0
+      const w = canvas.clientWidth,
+        h = canvas.clientHeight
+      if (!w || !h) return
+      const z = s.scale * fit(),
+        cx = s.cx,
+        cy = s.cy
+      const level = threshold.findLastIndex((k) => s.scale >= k)
+      const current =
+        document.activeElement?.parentNode === surface ? document.activeElement.dataset.point : null
+      surface.setAttribute("viewBox", `0 0 ${w} ${h}`)
+      surface.replaceChildren()
+      const wire = svgNode(surface, "g", { "pointer-events": "none" })
+      const shown = new Map(),
+        occupied = [],
+        candidates = []
+      const area = (((w + 300) / z) * (h + 180)) / z
+      function collect(p) {
+        if (p.level > level && p !== target && (!near.has(p.id) || near.get(p.id) === "分组成员"))
+          return
+        const x = w / 2 + (p.x - cx) * z,
+          y = h / 2 + (p.y - cy) * z
+        if (x < -145 || x > w + 145 || y < -80 || y > h + 80) return
+        const active = p === target,
+          related = near.has(p.id)
+        const priority = active ? -3 : related && near.get(p.id) !== "分组成员" ? -2 : p.level
+        candidates.push({ p, x, y, active, related, priority })
+      }
+      if (area > cells.size * 6400) {
+        for (const bucket of cells.values()) for (const p of bucket) collect(p)
+      } else {
+        for (
+          let u = Math.floor((cx - (w / 2 + 145) / z) / 80);
+          u <= (cx + (w / 2 + 145) / z) / 80;
+          u++
+        )
+          for (
+            let v = Math.floor((cy - (h / 2 + 80) / z) / 80);
+            v <= (cy + (h / 2 + 80) / z) / 80;
+            v++
+          )
+            for (const p of cells.get(u + ":" + v) ?? []) collect(p)
+      }
+      candidates.sort((a, b) => a.priority - b.priority || a.p.x - b.p.x)
+      const bins = new Map()
+      let visible = 0
+      for (const entry of candidates) {
+        const { p, x, y, active, related } = entry
+        const hub = p.level === 0
+        const r = active ? 9 : hub ? 7 : p.level === 1 ? 5 : 4
+        const bin = Math.floor(x / 34) + ":" + Math.floor(y / 27)
+        const cluster = bins.get(bin)
+        if (cluster && !active && !hub && (!related || near.get(p.id) === "分组成员")) {
+          cluster.count++
+          continue
+        }
+        entry.count = 1
+        bins.set(bin, entry)
+        shown.set(p, entry)
+        if (x >= 0 && x <= w && y >= 0 && y <= h) visible++
+        const title = clip(p.label, hub ? 16 : 13)
+        const font = active ? 17 : hub ? 15 : 13
+        measure.font = `600 ${font}px system-ui`
+        const tw = Math.ceil(measure.measureText(title).width) + 10
+        entry.tw = tw
+        const lines = hub || p.level === 1 || active || s.scale >= 5
+        const th = lines ? 42 : 23
+        const left = x - r - 7 - tw,
+          right = x + r + 7
+        const options = [
+          [right, y - th / 2],
+          [left, y - th / 2],
+          [x - tw / 2, y + r + 7],
+          [x - tw / 2, y - r - 7 - th],
+        ]
+        const match = options.find(
+          ([a, b]) =>
+            a >= 1 &&
+            b >= 1 &&
+            a + tw < w &&
+            b + th < h &&
+            !occupied.some(([l, t, u, v]) => a < u && b < v && a + tw > l && b + th > t),
+        )
+        const pos =
+          match ||
+          (active
+            ? [Math.max(0, Math.min(right, w - tw)), Math.max(0, Math.min(y - 12, h - th))]
+            : null)
+        if (pos) occupied.push([pos[0], pos[1], pos[0] + tw, pos[1] + th])
+        entry.label = pos
+        entry.title = title
+        entry.font = font
+        entry.r = r
+        entry.lines = lines
+        occupied.push([x - r - 2, y - r - 2, x + r + 2, y + r + 2])
+      }
+      function connect(a, b, color, weight, dash = false) {
+        const start = shown.get(a),
+          end = shown.get(b)
+        if (!start || !end || a === b) return
+        const { x, y } = start,
+          dx = end.x - x,
+          dy = end.y - y
+        svgNode(wire, "path", {
+          d: `M${x} ${y}q${dx * 0.5 - dy * 0.08} ${dy * 0.5 + dx * 0.08} ${dx} ${dy}`,
+          fill: "none",
+          stroke: color,
+          "stroke-width": weight,
+          "stroke-dasharray": dash ? "3 5" : "none",
+        })
+      }
+      if (s.lines) {
+        for (const { a, b, weight } of routes) {
+          if (level < 2 || a === target || b === target)
+            connect(
+              a,
+              b,
+              weight > 2 ? "#417669" : "#334d58",
+              Math.min(3, 0.65 + Math.log2(weight + 1) * 0.42),
+            )
+        }
+        for (const p of shown.keys()) {
+          if (p.level < 4 && p.parent) connect(p.parent, p, "#385059", 1, true)
+          if (!p.id) continue
+          for (const edge of out(p.id)) {
+            const hot = edge.from === s.id || edge.to === s.id
+            if (hot || level >= 3)
+              connect(
+                p,
+                points.get(edge.to),
+                hot ? mint : "#49616e",
+                hot ? 1.7 : 1,
+                edge.status !== "verified",
+              )
           }
         }
-        for (const [key, hub] of hubs) {
-          hub.classList.toggle("dim", !!id && !neighbors.has(key))
-          hub.classList.toggle("lit", !!id && neighbors.has(key))
-        }
-        legend.textContent = id
-          ? name(id) + " · 图中关联 " + (neighbors.size - 1) + " 个方向 / " + total + " 条"
-          : "跨领域连接 · 悬停查看关联 · 选择入口展开"
       }
-      for (const [id, g] of hubs) {
-        g.onmouseenter = g.onfocus = () => highlight(id)
-        g.onmouseleave = g.onblur = () => highlight(null)
+      let restore
+      for (const entry of [...shown.values()].reverse()) {
+        const { p, x, y, r, active, related, label, title, font, lines, count } = entry
+        const key = p.id || JSON.stringify([p.parent?.id, p.label])
+        const color =
+          active || related || !p.level
+            ? mint
+            : p.level === 1
+              ? gold
+              : p.level === 4
+                ? blue
+                : "#aecbd4"
+        const g = svgNode(surface, "g", {
+          "data-point": key,
+          class: "atlas-point",
+          transform: `translate(${x} ${y})`,
+        })
+        if (active || p.level === 0) svgNode(g, "circle", { r: r + 7, fill: color, opacity: 0.12 })
+        svgNode(g, "circle", { r: Math.max(12, r), fill: "transparent" })
+        svgNode(g, "circle", {
+          r,
+          class: "frame",
+          fill: active || p.level >= 2 ? color : "#142228",
+          stroke: color,
+          "stroke-width": 2,
+        })
+        if (label) {
+          const a = label[0] - x + 5,
+            b = label[1] - y + 16
+          svgNode(g, "rect", {
+            x: a - 4,
+            y: b - 15,
+            width: entry.tw,
+            height: lines ? 38 : 21,
+            fill: "transparent",
+          })
+          svgNode(
+            g,
+            "text",
+            {
+              x: a,
+              y: b,
+              style: `font-size:${font}px;font-weight:${active || !p.level ? 650 : 500};fill:${active ? mint : "#e1ecef"}`,
+            },
+            title,
+          )
+          if (lines) {
+            const caption = p.level < 2 ? p.children.length + " 项" : kind(node(p.id))
+            svgNode(g, "text", { x: a, y: b + 16, class: "cap" }, caption)
+          }
+        }
+        if (count > 1) svgNode(g, "text", { x: -9, y: -9, class: "code" }, "+" + (count - 1))
+        const subtitle = p.id ? kind(node(p.id)) : "分支"
+        interactive(
+          g,
+          p.label + " · " + subtitle + (count > 1 ? " · 放大查看附近条目" : ""),
+          () => {
+            if (!p.id || (count > 1 && !active && p.level >= 2 && s.scale < 64))
+              ctx.explore(p, Math.max(s.scale * 1.7, p.level === 1 ? 3 : 2.3))
+            else focus(p.id, true)
+          },
+        )
+        if (current === key) restore = g
+        if (x < 0 || x > w || y < 0 || y > h) g.setAttribute("tabindex", "-1")
+      }
+      restore?.focus({ preventScroll: true })
+      counter.textContent = layers[level] + " · 视口 " + visible + " 个节点"
+      ctx.zoom.textContent = Math.round(s.scale * 100) + "%"
+      legend.textContent = "滚轮逐层展开 · 拖动平移 · + 数字表示附近折叠项"
+    }
+    function queue() {
+      if (!frame) frame = requestAnimationFrame(paint)
+    }
+    function move(x, y, k, smooth = false) {
+      cancelAnimationFrame(animation)
+      const start = performance.now(),
+        x0 = s.cx,
+        y0 = s.cy,
+        k0 = s.scale
+      k = Math.max(1, Math.min(64, k))
+      function step(time) {
+        const t = 1 - Math.pow(1 - Math.min(1, (time - start) / 340), 3)
+        s.cx = x0 + (x - x0) * t
+        s.cy = y0 + (y - y0) * t
+        s.scale = k0 + (k - k0) * t
+        queue()
+        if (t < 1) animation = requestAnimationFrame(step)
+      }
+      if (smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+        animation = requestAnimationFrame(step)
+      else {
+        s.cx = x
+        s.cy = y
+        s.scale = k
+        queue()
       }
     }
-    list(
-      rows.map((n) => n.id),
-      "索引入口",
-    )
-    legend.textContent =
-      mode === "task"
-        ? "按任务展开 · 顺序不代表执行关系"
-        : "跨领域连接 · 悬停查看关联 · 选择入口展开"
+    const observer = new ResizeObserver(queue)
+    observer.observe(canvas)
+    s.cx ??= 0
+    s.cy ??= 0
+    s.scale ||= 1
+    if (s.destination) {
+      const { x, y, zoom } = s.destination
+      delete s.destination
+      move(x, y, zoom, true)
+    } else if (target && s.locate) {
+      const zoom = target.level === 0 ? 2.3 : Math.max(threshold[target.level], 3)
+      move(target.x, target.y, Math.max(zoom, s.scale), s.locate === "animate")
+    }
+    delete s.locate
+    paint()
+    ctx.mount({
+      zoom(k, event) {
+        k = Math.max(1, Math.min(64, k))
+        const rect = canvas.getBoundingClientRect()
+        const delta = (1 / s.scale - 1 / k) / fit()
+        const dx = event ? event.clientX - rect.left - rect.width / 2 : 0
+        const dy = event ? event.clientY - rect.top - rect.height / 2 : 0
+        move(s.cx + dx * delta, s.cy + dy * delta, k)
+      },
+      pan(dx, dy) {
+        move(s.cx + dx / (fit() * s.scale), s.cy + dy / (fit() * s.scale), s.scale)
+      },
+      reset() {
+        move(0, 0, 1, true)
+      },
+      destroy() {
+        observer.disconnect()
+        cancelAnimationFrame(frame)
+        cancelAnimationFrame(animation)
+      },
+    })
   }
   function learning() {
     levelFilter()
@@ -392,67 +710,137 @@ export function drawView(ctx) {
     if (recs.size) list([...recs], "建议补充")
     legend.textContent = "前置 → 目标 · 共同基础只计一次 · 建议见清单"
   }
-  function evolution() {
-    const events = new Map()
-    for (const e of v3?.evolution ?? [])
-      events.set(e.node, { id: e.node, ...e, date: e.date?.replaceAll("/", "-") || "" })
-    for (const n of all)
-      if (
-        !events.has(n.id) &&
-        (n.releasedAt ||
-          (!v3 && n.publishedAt) ||
-          [...out(n.id), ...incoming(n.id)].some((e) => e.type === "extends"))
-      )
-        events.set(n.id, { id: n.id, date: n.releasedAt || n.publishedAt || "" })
-    const rows = [...events.values()].sort((a, b) =>
-      (a.date || "9999").localeCompare(b.date || "9999"),
-    )
-    if (!rows.length) return empty("尚无时间线", "可记录发布日期或有依据的技术继承关系。")
-    if (chosen && events.has(s.id))
-      filters.append(
-        button("定位所选年份", () => {
-          s.page = Math.floor(rows.findIndex((r) => r.id === s.id) / 12)
-          s.scale = 0
-          render()
-        }),
-      )
-    if (chosen && !events.has(s.id)) filters.append(el("small", "所选条目暂无演进记录"))
-    const visible = page(rows, 12)
-    board(1080, 645)
-    text(32, 43, "HISTORY   /   技术演进", "code")
-    const pos = new Map()
-    visible.forEach((event, i) => {
-      const x = 35 + 262 * (i % 4),
-        y = 98 + Math.floor(i / 4) * 182
-      text(x + 17, y, event.date || "日期未知", "cap")
-      path(`M${x} ${y + 15}h245`, gray)
-      svgNode(svg, "circle", { cx: x + 5, cy: y + 15, r: 4, fill: mint })
-      card(event.id, x, y + 35, event.change || kind(node(event.id)), 225, { color: gray })
-      pos.set(event.id, [x, y + 66])
-      if (event.paper) {
-        const g = svgNode(svg, "g", {})
-        svgNode(g, "rect", { x, y: y + 101, width: 207, height: 27, fill: "transparent" })
-        text(x, y + 120, "↗ " + clip(name(event.paper), 16), "cap", g)
-        interactive(g, name(event.paper), () => focus(event.paper))
+  function timeline(rows, historyMode) {
+    const stream = el("section", null, "chronicle")
+    const years = new Map()
+    let selected
+    ctx.canvas.append(stream)
+    for (const event of rows) {
+      const n = node(event.id)
+      const year = event.date.slice(0, 4) || "日期待补"
+      if (!years.has(year)) {
+        const heading = el("h2", year)
+        years.set(year, heading)
+        stream.append(heading)
       }
-    })
-    for (const [id, [x, y]] of pos)
-      for (const e of graph.outgoing.get(id) ?? [])
-        if (e.type === "extends" && pos.has(e.to)) {
-          const [u, v] = pos.get(e.to)
-          path(`M${x + 110} ${y - 31}v-10H${u + 110}V${v - 31}`, blue, 2, false, true, e.reason)
+      const active = !!s.id && [event.id, event.work, event.paper].includes(s.id)
+      const row = el("article", null, active ? "moment selected" : "moment")
+      if (active && !selected) selected = row
+      const stamp = el("div", event.date || "未注明", "stamp")
+      const body = el("div", null, "moment-body")
+      const top = el("div", null, "moment-top")
+      top.append(
+        button(n.title, () => focus(event.id), "moment-title"),
+        button("展开阅读", () => ctx.readNode(event.id), "read-action"),
+      )
+      const info = [kind(n), labels[n.status], ...[...affiliations(n)].map(name)]
+      body.append(top, el("small", info.join("  ·  ")))
+      const change = event.change || n.contribution || n.change || n.findings
+      const limit = event.question || n.limitation || n.limitations
+      if (change) body.append(el("p", change))
+      if (limit) body.append(el("p", limit, "muted"))
+      const links = el("div", null, "moment-links")
+      function related(id, label) {
+        links.append(button(label + " · " + name(id), () => focus(id)))
+      }
+      if (historyMode) {
+        if (event.work) related(event.work, "成果")
+        if (event.paper) related(event.paper, "论文")
+        for (const edge of out(event.id)) {
+          if (edge.type === "extends")
+            related(edge.to, edge.status === "verified" ? "继承自" : "待核继承")
         }
-    if (s.raw)
-      for (const e of graph.rawOut.values())
-        for (const r of e)
-          if (r.type === "extends" && r.status !== "verified")
-            output.append(item(r.from, "待核继承 · " + name(r.to)))
-    output.append(el("h3", "事件与限制"))
-    for (const e of rows) {
-      output.append(item(e.id, [e.date, e.change, e.question].filter(Boolean).join(" · ")))
-      if (e.work) output.append(item(e.work, "研究成果"))
+      } else {
+        for (const e of [...out(n.id), ...incoming(n.id)]) {
+          if (
+            ["documented_by", "project", "implements", "proposes", "associated_with"].includes(
+              e.type,
+            )
+          )
+            related(e.from === n.id ? e.to : e.from, labels[e.type] + " · " + labels[e.status])
+        }
+      }
+      if (links.childElementCount) body.append(links)
+      row.append(stamp, body)
+      stream.append(row)
     }
-    legend.textContent = "按记录日期排列 · 箭头仅指向已核前身"
+    function locate(target) {
+      ctx.canvas.scrollTo({
+        top:
+          target.getBoundingClientRect().top -
+          ctx.canvas.getBoundingClientRect().top +
+          ctx.canvas.scrollTop -
+          52,
+      })
+    }
+    if (years.size > 1) {
+      const nav = select(
+        "跳至年份",
+        [["", "跳至年份"], ...[...years.keys()].map((k) => [k, k])],
+        "",
+        (year) => {
+          if (year) locate(years.get(year))
+          nav.value = ""
+        },
+      )
+      filters.append(nav)
+    }
+    filters.append(el("small", rows.length + (historyMode ? " 条事件" : " 项成果")))
+    if (selected) filters.append(button("定位所选", () => locate(selected)))
+    else if (chosen) filters.append(el("small", "当前列表不含所选条目"))
+    legend.textContent = historyMode
+      ? "按记录日期排列 · 继承关系单独标注"
+      : "按日期从新到旧 · 未注明日期的成果列在末尾"
+  }
+
+  function evolution() {
+    const rows = (v3?.evolution ?? []).map((e) => ({
+      ...e,
+      id: e.node,
+      date: e.date?.replaceAll("/", "-") || "",
+    }))
+    const recorded = new Set(rows.map((e) => e.id))
+    for (const n of all) {
+      if (recorded.has(n.id)) continue
+      const date = n.releasedAt || (!v3 && n.publishedAt) || ""
+      if (date || [...out(n.id), ...incoming(n.id)].some((e) => e.type === "extends"))
+        rows.push({ id: n.id, date })
+    }
+    if (!rows.length) return empty("尚无时间线", "可记录发布日期或有依据的技术继承关系。")
+    rows.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"))
+    timeline(rows, true)
+  }
+
+  function nodePage() {
+    if (!chosen) {
+      empty("选择一个节点", "从左侧索引选择条目，或按 / 搜索名称、缩写和 ID。")
+      return
+    }
+    const article = el("article")
+    article.id = "article"
+    ctx.canvas.append(article)
+    ctx.detail(article, true)
+    if (chosen.structure?.nodes?.length) {
+      local(false)
+      const diagram = el("div", null, "node-diagram")
+      diagram.append(svg)
+      article.append(el("h3", "模块与数据流"), diagram)
+    }
+    const headings = [...article.querySelectorAll("h3")]
+    const contents = select(
+      "跳至章节",
+      [["", "跳至章节"], ...headings.map((h, i) => [String(i), h.textContent])],
+      "",
+      (i) => {
+        if (i !== "") headings[+i].scrollIntoView({ block: "start" })
+        contents.value = ""
+      },
+    )
+    if (headings.length) filters.append(contents)
+    filters.append(
+      button("在全景中定位", () => jump({ view: 0, id: s.id, scale: 0, locate: true })),
+    )
+    if (!chosen.structure?.nodes?.length) legend.textContent = kind(chosen) + " · " + chosen.title
   }
   function local(work) {
     const key = work ? "workflow" : "structure"
@@ -467,34 +855,7 @@ export function drawView(ctx) {
         ),
       )
     const graphData = chosen?.[key]
-    if (!graphData) {
-      if (work) return engineering()
-      const info = chosen && { ...chosen, ...chosen.study }
-      if (!chosen)
-        return empty(
-          "选择模型或架构",
-          "从目录定位对象。当前有 " + available.length + " 项已记录模块结构。",
-        )
-      board(910, 460)
-      text(40, 49, "STRUCTURE   /   " + clip(name(s.id), 32), "code")
-      text(40, 99, "尚未记录模块连接", "", svg, { style: "font-size:23px" })
-      text(40, 135, "以下为已有说明，不推断数据流或梯度。", "cap")
-      let y = 178
-      for (const [k, title] of [
-        ["inputs", "输入"],
-        ["outputs", "输出"],
-        ["mechanism", "机制"],
-        ["principle", "原理"],
-        ["definition", "定义"],
-      ])
-        if (info[k]) {
-          text(40, y, title, "code")
-          text(106, y, clip(info[k], 49))
-          y += 47
-        }
-      legend.textContent = "结构信息待补充"
-      return
-    }
+    if (!graphData) return engineering()
     const parts = graphData.nodes
     if (!parts.length) return empty("尚未记录模块", "当前对象的局部图为空。")
     filter("layer", "全部流向", [
@@ -695,60 +1056,10 @@ export function drawView(ctx) {
       )
       .sort((a, b) => date(b).localeCompare(date(a)))
     if (!rows.length) return empty("没有匹配的研究成果", "可调整机构、类型或年份。")
-    if (chosen) {
-      const index = rows.findIndex((n) => n.id === s.id)
-      if (index === -1) filters.append(el("small", "当前列表不含所选条目"))
-      else if (Math.floor(index / 7) !== s.page)
-        filters.append(
-          button("定位条目", () => {
-            s.page = Math.floor(index / 7)
-            render()
-          }),
-        )
-    }
-    const batch = page(rows, 7)
-    board(1070, 90 + batch.length * 95)
-    for (const [x, title] of [
-      [30, "记录日期"],
-      [177, "成果与论文"],
-      [580, "关联对象"],
-      [836, "资料状态"],
-    ])
-      text(x, 44, title, "code")
-    path("M130 72V" + (batch.length * 95 + 34), gray, 2)
-    batch.forEach((n, i) => {
-      const y = 72 + i * 95
-      text(30, y + 35, date(n) || "日期未知", "cap")
-      svgNode(svg, "circle", { cx: 130, cy: y + 30, r: 5, fill: mint })
-      card(n.id, 175, y, kind(n), 348)
-      const related = [...incoming(n.id), ...out(n.id)].filter((e) =>
-        ["documented_by", "project", "implements", "proposes", "associated_with"].includes(e.type),
-      )
-      if (related.length) {
-        const e = related[0],
-          id = e.to === n.id ? e.from : e.to
-        card(id, 580, y, labels[e.type] + " · " + labels[e.status], 214)
-        link(
-          ...(e.from === n.id
-            ? [
-                [523, y + 30],
-                [580, y + 30],
-              ]
-            : [
-                [580, y + 30],
-                [523, y + 30],
-              ]),
-        )
-      } else text(580, y + 36, "关联待补充", "cap")
-      text(836, y + 28, labels[n.status], "cap")
-      text(836, y + 48, clip([...affiliations(n)].map(name).join(" / ") || "机构未知", 15), "cap")
-    })
-    list(
-      rows.map((n) => n.id),
-      "研究成果",
-      (id) => [date(node(id)), kind(node(id))].join(" · "),
+    timeline(
+      rows.map((n) => ({ id: n.id, date: date(n) })),
+      false,
     )
-    legend.textContent = rows.length + " 项成果　·　阅读详情查看基线、限制与开放情况"
   }
-  ;[overview, learning, evolution, () => local(false), () => local(true), frontier][s.view]()
+  ;[overview, learning, evolution, nodePage, () => local(true), frontier][s.view]()
 }
