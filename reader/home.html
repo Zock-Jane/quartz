@@ -1,0 +1,311 @@
+<style>
+  body.choosing > :not(#shelf) {
+    display: none !important;
+  }
+  body:not(.choosing) #shelf {
+    display: none;
+  }
+  #shelf {
+    width: 100%;
+    height: 100dvh;
+    overflow: auto;
+    background: #f7f6f0;
+    color: #223632;
+    color-scheme: light;
+  }
+  #shelf .desk {
+    width: min(990px, 90%);
+    margin: 0 auto;
+    padding: 38px 0;
+  }
+  #shelf .mast,
+  #shelf .shelf-foot,
+  #shelf .book {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  #shelf .mast {
+    font:
+      600 21px Georgia,
+      serif;
+    letter-spacing: -0.4px;
+    border-bottom: 1px solid #cad1c9;
+    padding-bottom: 18px;
+  }
+  #shelf .mark {
+    height: 32px;
+    width: 32px;
+  }
+  #shelf .edition {
+    margin-left: auto;
+    font: 13px system-ui;
+    color: #54645e;
+    letter-spacing: 0;
+  }
+  #shelf .hero {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    align-items: center;
+    padding: clamp(34px, 7vh, 72px) 0 22px;
+  }
+  #shelf .kicker {
+    font: 600 12px system-ui;
+    letter-spacing: 2px;
+    color: #357465;
+  }
+  #shelf h1 {
+    font:
+      600 clamp(30px, 4vw, 48px)/1.32 Georgia,
+      "Songti SC",
+      "Noto Serif CJK SC",
+      serif;
+    letter-spacing: -1px;
+    margin: 14px 0 18px;
+  }
+  #shelf h2 {
+    font: 600 18px system-ui;
+    margin: 0 0 16px;
+  }
+  #shelf p {
+    color: #566861;
+    line-height: 1.85;
+    font-size: 15px;
+    max-width: 470px;
+  }
+  #shelf .hero svg {
+    width: 100%;
+    max-height: 304px;
+  }
+  #shelf .actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 28px 0 16px;
+  }
+  #shelf button {
+    color: #214e44;
+    border: 1px solid #bbc9c2;
+    background: transparent;
+    padding: 11px 19px;
+    font-size: 14px;
+    font-weight: 550;
+    border-radius: 7px;
+  }
+  #shelf button:hover {
+    background: #e1eae1;
+  }
+  #shelf button:disabled {
+    opacity: 0.5;
+  }
+  #shelf .primary-action {
+    background: #155749;
+    color: white;
+    border-color: #155749;
+  }
+  #shelf .primary-action:hover {
+    background: #1b6e5d;
+  }
+  #shelf label {
+    font-size: 13px;
+    color: #50645c;
+  }
+  #shelf input {
+    accent-color: #155749;
+    vertical-align: middle;
+    margin: 0 6px 2px 0;
+  }
+  #shelf .message {
+    min-height: 42px;
+    font-size: 14px;
+    color: #22684f;
+    overflow-wrap: anywhere;
+  }
+  #shelf .message.error {
+    color: #92351c;
+  }
+  #shelf .book {
+    border-top: 1px solid #d1d7cf;
+    padding: 13px 0;
+    flex-wrap: wrap;
+  }
+  #shelf .book .meta {
+    flex: 1;
+    min-width: 170px;
+    overflow-wrap: anywhere;
+  }
+  #shelf .book b {
+    font-size: 16px;
+    display: block;
+    margin: 3px 0 5px;
+  }
+  #shelf .book small {
+    font-size: 13px;
+    color: #58665d;
+  }
+  #shelf .book button {
+    padding: 7px 12px;
+    font-size: 13px;
+  }
+  #shelf .quiet {
+    border-color: transparent;
+  }
+  #shelf .shelf-foot {
+    border-top: 1px solid #cad1c9;
+    margin: 28px 0 0;
+    padding: 18px 0;
+    color: #5b6b64;
+    font-size: 13px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  #shelf details {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  #shelf summary:hover {
+    color: #14614d;
+  }
+  #shelf pre {
+    white-space: pre-wrap;
+    font: 12px/1.65 monospace;
+  }
+  #shelf.dragging {
+    box-shadow: inset 0 0 0 4px #3b9176;
+  }
+  #switch-pack {
+    color: var(--mint);
+    white-space: nowrap;
+  }
+  #book-modal {
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    width: min(830px, 94vw);
+    max-height: 88vh;
+    padding: 16px 26px 36px;
+    overflow-wrap: anywhere;
+  }
+  #book-modal::backdrop {
+    background: #07141bd6;
+  }
+  #book-modal img {
+    max-width: 100%;
+  }
+  #book-modal pre {
+    overflow: auto;
+  }
+  #book-modal a {
+    color: var(--mint);
+  }
+  @media (max-width: 720px) {
+    #shelf .hero {
+      display: block;
+    }
+    #shelf .hero svg {
+      display: none;
+    }
+    #shelf .desk {
+      padding-top: 24px;
+    }
+    #shelf .mast {
+      font-size: 18px;
+    }
+    #shelf .edition {
+      font-size: 11px;
+    }
+    #shelf .actions button {
+      padding: 10px 12px;
+    }
+  }
+</style>
+<!--HOME-->
+<div id="shelf">
+  <div class="desk">
+    <div class="mast">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          d="M2 9 16 2 30 9 16 16Z M2 14 16 21 30 14 M2 20 16 27 30 20"
+          stroke="#155749"
+          stroke-width="2"
+          fill="none"
+        />
+      </svg>
+      Quartz Reader <span class="edition" id="edition"></span>
+    </div>
+    <div class="hero">
+      <div>
+        <div class="kicker">本地书库　 /　 LIBRARY</div>
+        <h1>打开你的知识地图</h1>
+        <p>选择一个知识包，或把 ZIP 拖到这里。文章、地图和附件都在这台设备上读取。</p>
+        <div class="actions">
+          <button class="primary-action" id="pick-zip">导入 ZIP 知识包</button>
+          <button id="pick-dir">打开文件夹</button>
+          <input id="zip-file" type="file" accept=".zip" hidden />
+          <input id="dir-files" type="file" webkitdirectory multiple hidden />
+        </div>
+        <label
+          ><input
+            id="remember"
+            type="checkbox"
+            checked
+          />在此浏览器保留知识包副本，方便下次打开</label
+        >
+      </div>
+      <svg viewBox="0 0 360 300" aria-hidden="true">
+        <defs>
+          <pattern id="paper-dot" width="13" height="13" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r=".85" fill="#bac8bf" />
+          </pattern>
+        </defs>
+        <rect x="25" y="10" width="330" height="280" fill="url(#paper-dot)" />
+        <g stroke="#a9bfb4" fill="none">
+          <circle cx="185" cy="139" r="61" />
+          <circle cx="185" cy="139" r="112" />
+          <ellipse cx="185" cy="139" rx="156" ry="64" transform="rotate(-32 185 139)" />
+        </g>
+        <g fill="none" stroke="#457969" stroke-width="1.4">
+          <path
+            d="M61 231 130 111 185 139 258 54 311 177 185 139 208 249 61 231M130 111 101 65M130 111 258 54M208 249 311 177"
+          />
+        </g>
+        <g fill="#f7f6f0" stroke="#286655" stroke-width="2">
+          <circle cx="101" cy="65" r="6" />
+          <circle cx="61" cy="231" r="7" />
+          <circle cx="130" cy="111" r="10" />
+          <circle cx="208" cy="249" r="8" />
+          <circle cx="311" cy="177" r="6" />
+        </g>
+        <circle cx="258" cy="54" r="10" fill="#c18044" />
+        <circle cx="185" cy="139" r="17" fill="#155749" />
+        <circle cx="185" cy="139" r="5" fill="#fbfaf4" />
+      </svg>
+    </div>
+    <div role="status" class="message" id="pack-status"></div>
+    <h2>最近打开</h2>
+    <div id="books"></div>
+    <div class="book">
+      <div class="meta"><b>光与成像</b><small>内置示例 · 2 个概念 · 2 篇文章</small></div>
+      <button id="demo-download" class="quiet">下载示例包</button
+      ><button id="demo">体验示例 →</button>
+    </div>
+    <div class="shelf-foot">
+      <span>支持 V3 知识包 · 学习进度单独保存在浏览器</span><span>离线可用</span>
+    </div>
+    <details>
+      <summary>如何打开和更新知识库？</summary>
+      <p>
+        请选择含 data/v3 和 content 的根目录。浏览器可能显示“上传文件夹”，本页只在本机读取文件。选择
+        ZIP 时不会解压到磁盘。更新后重新选择原目录或同一 ID 的新包。最近打开的是导入时的副本。
+      </p>
+      <p>
+        移除副本不会删除原文件或进度。清理浏览器数据、换设备或移动阅读器前，请从地图左下角导出进度。与他人分享前请确认知识包的内容和授权。
+      </p>
+    </details>
+    <details>
+      <summary>开源许可</summary>
+      <pre><!--LICENSES--></pre>
+    </details>
+  </div>
+</div>

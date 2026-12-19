@@ -1,3 +1,4 @@
+import { connections, systemView } from "./explore.js"
 // World positions are independent of zoom, viewport and reading panels.
 const overviewLayouts = new WeakMap()
 function layoutOverview(graph, mode, raw) {
@@ -821,22 +822,40 @@ export function drawView(ctx) {
     ctx.canvas.append(article)
     ctx.detail(article, true)
     if (chosen.structure?.nodes?.length) {
+      const previous = filters.childElementCount
       local(false)
       const diagram = el("div", null, "node-diagram")
       diagram.append(svg)
-      article.append(el("h3", "模块与数据流"), diagram)
+      const figure = el("details", null, "flow-diagram")
+      const flowTools = el("div", null, "tools")
+      flowTools.append(...[...filters.children].slice(previous))
+      figure.append(el("summary", "查看模块与数据流"), flowTools, diagram)
+      figure.open = !!s.flowOpen
+      figure.ontoggle = () => {
+        if (figure.isConnected) s.flowOpen = figure.open
+      }
+      const prose = article.querySelector(".prose")
+      if (prose) prose.before(figure)
+      else article.append(figure)
     }
-    const headings = [...article.querySelectorAll("h3")]
-    const contents = select(
-      "跳至章节",
-      [["", "跳至章节"], ...headings.map((h, i) => [String(i), h.textContent])],
-      "",
-      (i) => {
-        if (i !== "") headings[+i].scrollIntoView({ block: "start" })
-        contents.value = ""
-      },
-    )
-    if (headings.length) filters.append(contents)
+    const contents = select("跳至章节", [], "", (i) => {
+      if (i !== "") headings[+i]?.scrollIntoView({ block: "start" })
+      contents.value = ""
+    })
+    let headings
+    function chapters() {
+      headings = [
+        ...article.querySelectorAll(".prose :is(h1,h2,h3,h4,h5,h6), :scope > h3, .supplement h3"),
+      ].filter((h) => !h.closest("details,[hidden]"))
+      contents.replaceChildren(
+        new Option("跳至章节", ""),
+        ...headings.map((h, i) => new Option(h.textContent.trim(), String(i))),
+      )
+      contents.hidden = !headings.length
+    }
+    article.addEventListener("chapters", chapters)
+    chapters()
+    filters.append(contents)
     filters.append(
       button("在全景中定位", () => jump({ view: 0, id: s.id, scale: 0, locate: true })),
     )
@@ -901,7 +920,10 @@ export function drawView(ctx) {
         height = Math.max(height, 232 + row * 110)
       }
     }
-    board(Math.max(940, ...[...points.values()].map((p) => p[0] + 285)), Math.max(520, height))
+    board(
+      Math.max(940, ...[...points.values()].map((p) => p[0] + 285)),
+      Math.max(work ? 520 : 200, height),
+    )
     text(35, 39, (work ? "WORKFLOW" : "STRUCTURE") + "   /   " + chosen.title, "code")
     if (work) stages.forEach((a, i) => text(145 + i * 270, 72, a, "cap"))
     const seen = new Set()
@@ -915,24 +937,33 @@ export function drawView(ctx) {
       const nested = children.has(part.key)
       const id = part.refId || s.id
       const title = part.label || name(id)
-      card(id, x, y, [part.key, part.shape, part.phase].filter(Boolean).join(" · "), 218, {
-        active: false,
-        title,
-        icon: nested ? (open.has(part.key) ? "−" : "+") : "◇",
-        click: () => {
-          if (nested) {
-            if (open.has(part.key)) open.delete(part.key)
-            else open.add(part.key)
-            s.expanded = [...open]
-            render()
-          } else if (part.refId) focus(id)
-          else {
-            output.hidden = false
-            s.list = true
-            output.prepend(el("p", title + " · " + part.key))
-          }
+      card(
+        id,
+        x,
+        y,
+        [part.shape || (part.refId ? node(part.refId)?.titleEn : null) || part.key, part.phase]
+          .filter(Boolean)
+          .join(" · "),
+        218,
+        {
+          active: false,
+          title,
+          icon: nested ? (open.has(part.key) ? "−" : "+") : "◇",
+          click: () => {
+            if (nested) {
+              if (open.has(part.key)) open.delete(part.key)
+              else open.add(part.key)
+              s.expanded = [...open]
+              render()
+            } else if (part.refId) focus(id)
+            else {
+              output.hidden = false
+              s.list = true
+              output.prepend(el("p", title + " · " + part.key))
+            }
+          },
         },
-      })
+      )
       if (part.refId) output.append(item(id, title + " · " + part.key))
       else output.append(el("p", title + " · " + part.key))
     }
@@ -944,7 +975,17 @@ export function drawView(ctx) {
       const note = [e.from, e.fromPort, "→", e.to, e.toPort, e.type, e.shape, e.phase]
         .filter(Boolean)
         .join(" ")
-      if (x === u)
+      if (!work && y === v && Math.abs(x - u) > 320) {
+        const route = y - 29
+        path(
+          `M${x + 109} ${y} C${x + 109} ${route - 12} ${u + 109} ${route - 12} ${u + 109} ${v}`,
+          colors[e.type],
+          1.7,
+          e.type === "gradient",
+          true,
+          note,
+        )
+      } else if (x === u)
         path(
           `M${x + 218} ${y + 19}C${x + 270} ${y - 10} ${x + 270} ${v + 60} ${u + 218} ${v + 41}`,
           colors[e.type],
@@ -963,7 +1004,9 @@ export function drawView(ctx) {
         )
       output.append(el("p", note))
     }
-    legend.textContent = "绿 数据 · 蓝 梯度 · 黄 更新 · 灰 控制　 /　点击 + 展开"
+    legend.textContent =
+      "绿 数据 · 蓝 梯度 · 黄 更新 · 灰 控制" +
+      (parts.some((p) => p.parentKey) ? "　 /　点击 + 展开" : "")
   }
   function engineering() {
     const tasks = all.filter((n) => n.kind === "task")
@@ -1061,5 +1104,14 @@ export function drawView(ctx) {
       false,
     )
   }
-  ;[overview, learning, evolution, nodePage, () => local(true), frontier][s.view]()
+  ;[
+    overview,
+    learning,
+    evolution,
+    nodePage,
+    () => local(true),
+    frontier,
+    () => connections(ctx),
+    () => systemView(ctx),
+  ][s.view]()
 }

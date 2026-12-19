@@ -1,8 +1,25 @@
-import { indexArticles, indexGraph, tables } from "../graph.ts"
+import {
+  studyGuide,
+  articleBody,
+  connectReading,
+  showComparison,
+  experiment,
+  attentionLab,
+} from "./reader.js"
+import { indexArticles, indexGraph, mapQuery, tables } from "../graph.ts"
 import { coreFiles, v3Files, readV3 } from "../v3.ts"
 import { drawView } from "./views.js"
 const $ = (id) => document.getElementById(id)
-const names = ["全景地图", "前置依赖", "技术演进", "节点详情", "训练工程", "前沿追踪"]
+const names = [
+  "全景地图",
+  "前置依赖",
+  "技术演进",
+  "节点详情",
+  "训练工程",
+  "前沿追踪",
+  "关系探索",
+  "系统结构",
+]
 const labels = {
   architecture: "架构",
   benchmark: "评测",
@@ -110,6 +127,7 @@ function select(title, options, value, change) {
 const levels = [1, 2, 3, 4, 5].map((i) => [i, "L" + i])
 const config = JSON.parse($("index").textContent)
 $("index").remove()
+const library = config.portable ? await window.quartzLibrary : null
 async function readIndex(file) {
   const response = await fetch("./static/" + file + ".json", { cache: "no-store" })
   if (!response.ok) throw Error(file + " " + response.status)
@@ -117,7 +135,8 @@ async function readIndex(file) {
 }
 let version, graph
 try {
-  if (config.wsPort) {
+  if (library) graph = library.graph
+  else if (config.wsPort) {
     const [data, manifest] = await Promise.all([
       readIndex("knowledgeIndex"),
       readIndex("mapArticles"),
@@ -133,12 +152,7 @@ try {
 async function syncPreview(contentOnly) {
   if (temporary) return
   if (contentOnly) {
-    const frame = $("article")?.querySelector(".reading-frame")
-    if (frame) {
-      const url = new URL(frame.src)
-      url.searchParams.set("revision", String(Date.now()))
-      frame.src = url.href
-    }
+    if (state.view === 3) await refreshBody?.()
     return
   }
   const manifest = await readIndex("mapArticles")
@@ -211,7 +225,7 @@ let state = initial(),
   locked = false,
   mode = "index",
   details = false
-const key = "quartz.map.v1:" + location.pathname
+const key = library ? "quartz.reader.progress:" + library.id : "quartz.map.v1:" + location.pathname
 let progress = new Map(),
   storageBlocked = false
 const notice = (t) => ($("notice").textContent = t)
@@ -378,7 +392,7 @@ $("files").onchange = async (e) => {
   }
 }
 const axes = ["学科领域", "任务能力", "对象类型", "技术路线", "模型与项目", "研究机构", "学习计划"]
-const defaults = [0, 6, 3, 2, 1, 5]
+const defaults = [0, 6, 3, 0, 1, 5, 0, 1]
 const symbols = {
   domain: "▦",
   task: "◎",
@@ -462,11 +476,16 @@ function openIndex(id = "index") {
   if (mode === "find") $("query").focus()
 }
 function readingView(view = state.view) {
-  return [2, 3, 5].includes(view)
+  return [2, 3, 5, 6, 7].includes(view)
 }
 function snapshot() {
   return {
     ...state,
+    query: $("query").value,
+    filterType: $("type").value,
+    mode,
+    directoryTop: $("directory").scrollTop,
+    openBlocks: [...canvas.querySelectorAll("#article details")].map((d) => d.open),
     preview: details && state.view !== 3 && !!state.id,
     x: canvas.scrollLeft,
     y: canvas.scrollTop,
@@ -487,14 +506,38 @@ function jump(changes) {
       raw: state.raw,
       ...changes,
     }
-    if (!locked) $("axis").value = state.axis ?? defaults[v]
+    if (!locked) $("axis").value = v === 3 ? prev.axis : (state.axis ?? defaults[v])
     state.restore = true
     if (state.id !== saved[v]?.id) {
       state.x = state.y = state.page = state.scale = 0
       state.expanded = []
     }
   } else state = { ...state, scale: 0, x: 0, y: 0, page: 0, expanded: [], ...changes }
-  if (v === 3 && prev.id !== state.id) state.startTop = true
+  if (v === 7) {
+    details = false
+    if (prev.view !== 7 && state.id !== saved[7]?.id) state.systemRow = undefined
+  }
+  if (v === 6) {
+    if (prev.id !== state.id || (prev.view !== 6 && saved[6]?.id !== state.id)) {
+      state.near = state.end = ""
+      state.startTop = true
+    }
+    details = false
+  }
+  if (v === 3) {
+    if (prev.id !== state.id || Object.hasOwn(changes, "article")) {
+      state.article = changes.article
+      state.openBlocks = []
+      state.sample = 0
+      state.tensor = undefined
+      state.trace = undefined
+      state.showShapes = undefined
+      state.flowOpen = false
+      state.startTop = true
+      state.y = 0
+    }
+    if (prev.id !== state.id && changes.question === undefined) state.question = undefined
+  }
   if (v === 0) {
     if (!state.scale) {
       state.cx = state.cy = 0
@@ -509,6 +552,16 @@ function jump(changes) {
 }
 function focus(id, fromMap = false) {
   if (!node(id)) return
+  if (state.view === 7 && isLesson(id)) {
+    if (innerWidth <= 850) $("side").hidden = true
+    return jump({ id, systemRow: undefined, startTop: true })
+  }
+  if (state.view === 6 && isLesson(id)) {
+    if (innerWidth <= 850) $("side").hidden = true
+    return jump({ id, near: "", end: "", startTop: true })
+  }
+  if ((state.view === 0 || state.view === 3) && isLesson(id) && graph.pages.has(id))
+    return readNode(id)
   recent = [id, ...recent.filter((x) => x !== id)].slice(0, 50)
   details = true
   $("side").hidden = false
@@ -542,11 +595,15 @@ $("back").onclick = () => {
   const prior = history.pop()
   if (!prior) return
   state = prior
+  mode = prior.mode
+  $("query").value = prior.query
+  $("type").value = prior.filterType
   state.restore = true
   if (!locked) $("axis").value = prior.axis
   details = state.preview ?? (!!state.id && state.view !== 3)
   if (innerWidth <= 850) $("side").hidden = !details
   render()
+  $("directory").scrollTop = prior.directoryTop
 }
 $("hide").onclick = () => ($("side").hidden = true)
 $("axis").onchange = () => {
@@ -570,18 +627,70 @@ function item(id, caption) {
     b.append(el("small", caption ?? [kind(node(id)), id, labels[node(id).status]].join(" · ")))
   return b
 }
+const isLesson = (id) =>
+  node(id)?.table === "concepts" && !["domain", "task"].includes(node(id).kind)
+function questions() {
+  return (graph.v3?.paths.reading_sequences ?? []).filter(
+    (q) => q.topic && q.nodes.some((id) => graph.pages.has(id)),
+  )
+}
+function questionList(list, query) {
+  const { text, matches } = query
+  const rows = questions().filter(
+    (row) =>
+      !text || matches(row.topic) || row.nodes.some((id) => matches(graph.search.get(id) ?? "")),
+  )
+  if (!rows.length) return
+  const box = el("details", null, "questions")
+  box.open =
+    (!text && $("axis").value === "6") || (text && ![...graph.search.values()].some(matches))
+  box.append(el("summary", "按问题探索 · " + rows.length))
+  for (const row of rows) {
+    const start = row.nodes.find((id) => graph.pages.has(id))
+    box.append(button(row.topic, () => readNode(start, undefined, row.topic), "question"))
+  }
+  list.append(box)
+}
 function search() {
-  const q = $("query").value.normalize("NFKC").toLowerCase().trim(),
+  const query = mapQuery($("query").value)
+  const q = query.text,
     t = $("type").value
   const list = $("results")
   list.replaceChildren()
   const axis = +$("axis").value
   let ids = mode === "fav" ? favorites : mode === "recent" ? recent : [...graph.nodes.keys()]
-  ids = ids.filter(
-    (id) => node(id) && (!t || typeOf(node(id)) === t) && graph.search.get(id).includes(q),
-  )
+  const ranks = new Map()
+  const matches = []
+  ids = ids.filter((id) => {
+    if (!node(id) || (t && typeOf(node(id)) !== t)) return false
+    if (!q) return true
+    const title = graph.search.get(id)
+    const matched = query.matches(title)
+    if (!isLesson(id)) return matched
+    for (const page of graph.pages.get(id) ?? [])
+      if (page.title !== name(id) && query.matches(page.title)) matches.push([id, page])
+    const exact = query.exact(id, node(id))
+    if (matched || exact) {
+      ranks.set(id, exact ? 0 : 1)
+      return true
+    }
+    if (!query.matches(title + " " + (node(id).definition ?? ""))) return false
+    ranks.set(id, 2)
+    return true
+  })
+  if (q) ids.sort((a, b) => (ranks.get(a) ?? 4) - (ranks.get(b) ?? 4))
+  if (!t && !["fav", "recent"].includes(mode)) questionList(list, query)
   if (q || t || ["fav", "recent", "find"].includes(mode)) {
-    list.append(el("small", ids.length + " 项结果"))
+    if (matches.length) {
+      const box = el("details", null, "questions")
+      box.open = !ids.some(isLesson)
+      const pages = new Map(matches.map(([id, a]) => [a.slug, { id, a }]))
+      box.append(el("summary", "匹配的文章 · " + pages.size))
+      for (const { id, a } of pages.values())
+        box.append(button(a.title, () => readNode(id, a.slug), "question"))
+      list.append(box)
+    }
+    if (ids.length || !list.childElementCount) list.append(el("small", ids.length + " 项结果"))
     paginate(list, ids, (id) => item(id))
     return
   }
@@ -607,7 +716,7 @@ function search() {
     for (const id of targets) add("目标", id)
     for (const id of ids) if (progress.get(id)) add("已掌握 L" + progress.get(id), id)
     for (const p of graph.v3?.paths.reading_sequences ?? [])
-      for (const id of p.nodes) add(p.topic, id)
+      if (!p.nodes.some((id) => graph.pages.has(id))) for (const id of p.nodes) add(p.topic, id)
   } else
     for (const id of ids) {
       const n = node(id)
@@ -636,7 +745,7 @@ function search() {
         for (const org of affiliations(n)) add(name(org), id)
       }
     }
-  list.append(el("small", axes[axis] + "　/　" + sections.size + " 组"))
+  if (sections.size) list.append(el("small", axes[axis] + "　/　" + sections.size + " 组"))
   function group(parent, title, members, root, branch = false) {
     const box = el("details"),
       sum = el("summary", title)
@@ -669,7 +778,8 @@ function search() {
     const root = axis <= 1 ? key : null
     group(list, root ? name(root) : (key ?? "未分类"), [...set], root, axis === 0)
   }
-  if (!sections.size) list.append(el("p", "当前没有对应条目。试试搜索或切换索引。", "muted"))
+  if (!sections.size && !list.querySelector(".questions"))
+    list.append(el("p", "当前没有对应条目。试试搜索或切换索引。", "muted"))
 }
 function affiliations(n) {
   const set = new Set(
@@ -697,6 +807,14 @@ function paginate(box, ids, make) {
 $("query").oninput = () => {
   details = false
   panel()
+}
+$("query").onkeydown = (event) => {
+  if (event.key !== "Enter" || event.isComposing || !event.target.value.trim()) return
+  const first = $("results").querySelector(".item")
+  if (first && isLesson(first.title)) {
+    event.preventDefault()
+    first.click()
+  }
 }
 $("type").onchange = search
 const subfields = {
@@ -774,14 +892,35 @@ Object.assign(fields, {
   sha256: "SHA256",
   hash_scope: "摘要范围",
 })
-function readNode(id) {
+function primaryPage(articles, id) {
+  return articles.find((a) => a.title === name(id)) ?? articles[0]
+}
+function readNode(id, article, question) {
   if (!node(id)) return notice("请先选择要阅读的对象")
-  if (state.view === 3 && id === state.id) {
+  if (
+    state.view === 3 &&
+    id === state.id &&
+    !article &&
+    state.question === question &&
+    state.article === primaryPage(graph.pages.get(id) ?? [], id)?.slug
+  ) {
     canvas.scrollTop = 0
     return
   }
   recent = [id, ...recent.filter((x) => x !== id)].slice(0, 50)
-  jump({ view: 3, id, x: 0, y: 0, scale: 0, layer: "", expanded: [], list: false })
+  jump({
+    view: 3,
+    id,
+    article,
+    question,
+    x: 0,
+    y: 0,
+    scale: 0,
+    layer: "",
+    expanded: [],
+    list: false,
+  })
+  if (innerWidth <= 850) $("side").hidden = true
   canvas.focus({ preventScroll: true })
 }
 function openReader() {
@@ -810,40 +949,132 @@ function studySection(box, title, values) {
 function articleURL(article) {
   return "./" + article.slug.split("/").map(encodeURIComponent).join("/") + ".html"
 }
+function compare(n) {
+  const adjacent = [...out(n.id), ...incoming(n.id)].filter((e) => e.type === "compares_with")
+  const order = new Set(adjacent.flatMap((e) => [e.from, e.to]))
+  const peers = new Set(
+    questions()
+      .filter((q) => q.nodes.includes(n.id))
+      .flatMap((q) => q.nodes),
+  )
+  function score(x) {
+    return (order.has(x.id) ? 8 : 0) + (peers.has(x.id) ? 2 : 0) + (x.targetSource ? 1 : 0)
+  }
+  const choices = [...graph.nodes.values()]
+    .filter((x) => x.id !== n.id && isLesson(x.id) && x.definition)
+    .sort((a, b) => score(b) - score(a) || a.title.localeCompare(b.title, "zh"))
+  showComparison(n, choices, readNode, { el, button, select, formatValue, node, adjacent })
+}
+let refreshBody, readingRequest
 function readArticles(box, articles) {
-  const heading = el("h3", "关联正文 · " + articles.length)
   const controls = el("div", null, "reading-links")
   const open = el("a", "独立打开 ↗")
   open.target = "_blank"
   open.rel = "noopener"
-  const frame = el("iframe", null, "reading-frame")
-  frame.setAttribute("sandbox", "allow-same-origin")
-  function show(slug) {
-    const article = articles.find((a) => a.slug === slug) ?? articles[0]
-    state.article = article.slug
-    open.href = articleURL(article)
-    frame.title = article.title
-    const url = new URL(open.href)
-    if (config.wsPort) {
-      url.pathname = url.pathname.replace(/\/index\.html$/, "/").replace(/\.html$/, "")
-      url.searchParams.set("revision", String(Date.now()))
+  const slot = el("section", null, "prose")
+  const status = el("p", "加载正文…", "muted")
+  status.setAttribute("role", "status")
+  slot.append(status)
+  const primary = primaryPage(articles, state.id)
+  const current = articles.find((a) => a.slug === state.article) ?? primary
+  state.article = current.slug
+  let resumeY = state.startTop ? 0 : state.y
+  let blocks = state.openBlocks
+  state.openBlocks = undefined
+  async function show(slug) {
+    const article = articles.find((a) => a.slug === slug)
+    state.article = slug
+    if (library) {
+      open.href = "#"
+      open.textContent = "单篇阅读"
+      open.onclick = (event) => {
+        event.preventDefault()
+        library.open(article.slug)
+      }
+    } else open.href = articleURL(article)
+    readingRequest?.abort()
+    const request = (readingRequest = new AbortController())
+    try {
+      const body = await articleBody(article, open.href, !!config.wsPort, request.signal, library)
+      if (request.signal.aborted || !box.isConnected) return
+      connectReading(
+        body,
+        graph.pages,
+        (id, slug) => readNode(id, slug, state.question),
+        state.id,
+        node,
+      )
+      const lab = node(state.id)?.experiment
+      if (
+        article === primary &&
+        Array.isArray(lab?.cases) &&
+        lab.cases.length &&
+        lab.cases.every((c) => c?.label && c.result && c.why)
+      ) {
+        const start = body.querySelector("p")
+        if (start) start.after(experiment(lab, state, { el, button }))
+        else body.prepend(experiment(lab, state, { el, button }))
+      }
+      if (article === primary && node(state.id)?.calculator === "attention") {
+        const lab = attentionLab(state, { el, select, button })
+        const anchor = body.querySelector(".experiment") ?? body.querySelector("p")
+        if (anchor) anchor.after(lab)
+        else body.prepend(lab)
+      }
+      if (
+        article === primary &&
+        (node(state.id).inputs || (node(state.id).quiz?.answer && !node(state.id).quiz.options))
+      ) {
+        const first = body.querySelector("p")
+        const guide = studyGuide(node(state.id), { el })
+        if (first) first.after(guide)
+        else body.prepend(guide)
+      }
+      slot.replaceChildren(body)
+      const normalized = body.textContent.replace(/\s+/g, "")
+      for (const section of box.querySelectorAll(".supplement")) {
+        const values = [...section.querySelectorAll("dd,p")]
+        section.hidden = values.every((v) => normalized.includes(v.textContent.replace(/\s+/g, "")))
+      }
+    } catch {
+      if (request.signal.aborted || !box.isConnected) return
+      slot.replaceChildren(
+        el("p", "正文加载失败，可重试或独立打开原文。"),
+        button("重试", () => show(slug)),
+      )
     }
-    url.hash = "quartz-map-reading"
-    frame.src = url.href
+    box.dispatchEvent(new Event("chapters"))
+    if (!request.signal.aborted) {
+      if (blocks)
+        box.querySelectorAll("details").forEach((d, i) => {
+          if (i < blocks.length) d.open = blocks[i]
+        })
+      canvas.scrollTop = resumeY
+    }
   }
-  show(state.article)
+  refreshBody = () => {
+    resumeY = canvas.scrollTop
+    blocks = [...box.querySelectorAll("details")].map((d) => d.open)
+    return show(state.article)
+  }
   if (articles.length > 1)
     controls.append(
       select(
         "选择正文",
-        articles.map((a) => [a.slug, a.title]),
-        state.article,
-        show,
+        articles.map((a) => [
+          a.slug,
+          a === primary && a.title === node(state.id).title
+            ? "正文及关联文章 · " + articles.length
+            : a.title,
+        ]),
+        current.slug,
+        (slug) => readNode(state.id, slug, state.question),
       ),
     )
-  else controls.append(el("strong", articles[0].title))
+  else if (current.title !== node(state.id).title) controls.append(el("strong", current.title))
   controls.append(open)
-  box.append(heading, controls, frame)
+  box.append(controls, slot)
+  show(state.article)
 }
 function detail(box, full = false) {
   const id = state.id,
@@ -857,9 +1088,32 @@ function detail(box, full = false) {
         panel()
       }),
     )
-  box.append(el("small", kind(n) + " · " + labels[n.status] + " · " + id), el("h2", n.title))
-  if (n.titleEn && n.titleEn !== n.title) box.append(el("small", n.titleEn))
-  if (n.definition) box.append(el("p", n.definition))
+  if (full) {
+    const trail = el("nav", null, "crumbs")
+    trail.setAttribute("aria-label", "阅读轨迹")
+    for (let i = history.length - 1; i >= 0 && trail.childElementCount < 4; i--) {
+      const previous = history[i]
+      if (previous.view !== 3 || !previous.id || previous.id === id) continue
+      const b = button(name(previous.id), () => {
+        history.length = i + 1
+        $("back").click()
+      })
+      b.title = "回到 " + name(previous.id)
+      trail.prepend(b)
+    }
+    if (trail.childElementCount) box.append(trail)
+  }
+  const crumb = (n.domainIds ?? []).map(name).join(" / ")
+  box.append(
+    el("small", [crumb, kind(n), labels[n.status]].filter(Boolean).join("  /  ")),
+    el("h2", n.title),
+  )
+  const articles = graph.pages.get(id) ?? []
+  const reading = full && articles.length > 0
+  if (reading && n.titleEn && n.titleEn !== n.title && n.titleEn.length < 42)
+    box.querySelector("h2").append(el("span", n.titleEn, "term-en"))
+  if (!reading && n.titleEn && n.titleEn !== n.title) box.append(el("small", n.titleEn))
+  if (!reading && n.definition) box.append(el("p", n.definition))
   if (!full) box.append(button("展开阅读", openReader, "primary"))
   {
     const tools = el("div", null, "tools")
@@ -876,7 +1130,7 @@ function detail(box, full = false) {
         else return notice("最多选择三个目标")
         render()
       }),
-      button("学习路线", () => jump({ view: 1, single: true })),
+      button("查看前置", () => jump({ view: 1, single: true })),
       select(
         "掌握等级",
         [[0, "未学习"], ...levels.map(([i]) => [i, "已掌握 L" + i])],
@@ -887,27 +1141,71 @@ function detail(box, full = false) {
         },
       ),
     )
+    if (
+      reading &&
+      isLesson(id) &&
+      n.definition &&
+      [...graph.nodes.values()].some((x) => x !== n && isLesson(x.id) && x.definition)
+    )
+      tools.prepend(button("概念对照", () => compare(n), "compare"))
+    if (isLesson(id))
+      tools.prepend(
+        button(
+          "关系探索",
+          () => jump({ view: 6, id, end: "", near: "", startTop: true }),
+          "compare",
+        ),
+      )
     box.append(tools)
   }
+  const info = el("details", null, "record-info")
+  info.append(el("summary", "资料信息与版本"))
+  if (reading && n.titleEn && n.titleEn !== n.title) info.append(el("p", "英文名 · " + n.titleEn))
+  const records = full ? info : box
   if (full) {
-    if (n.study) studySection(box, "工作机制", n.study)
-    if (n.deep) studySection(box, "计算与验证", n.deep)
-    if (n.implementation) studySection(box, "实现细节", n.implementation)
-    if (n.study_design) studySection(box, "建议的复测方案", n.study_design)
+    if (reading) {
+      const q = state.question && questions().find((q) => q.topic === state.question)
+      if (q) {
+        const route = el("details", null, "context")
+        route.open = innerWidth > 650
+        route.append(el("summary", q.topic))
+        if (q.hint) route.append(el("p", q.hint))
+        for (const next of q.nodes)
+          if (node(next)) {
+            const b = button(name(next), () => readNode(next, undefined, q.topic))
+            b.setAttribute("aria-current", next === id)
+            route.append(b)
+          }
+        box.append(route)
+      }
+      readArticles(box, articles)
+    } else box.append(el("p", "尚未关联正文，以下为已有学习资料。", "muted"))
+    for (const [key, title] of [
+      ["study", "工作机制"],
+      ["deep", "计算与验证"],
+      ["implementation", "实现细节"],
+      ["study_design", "建议的复测方案"],
+    ]) {
+      if (!n[key]) continue
+      const section = el("section", null, "supplement")
+      studySection(section, title, n[key])
+      box.append(section)
+    }
   }
   function link(title, href) {
     const a = el("a", title)
     a.href = href
-    box.append(a)
+    records.append(a)
   }
-  const articles = graph.pages.get(id) ?? []
-  if (full && articles.length) readArticles(box, articles)
-  else for (const a of articles) link("阅读 · " + a.title, articleURL(a))
+  if (!full)
+    for (const a of articles) {
+      if (library) records.append(button("阅读 · " + a.title, () => readNode(id, a.slug)))
+      else link("阅读 · " + a.title, articleURL(a))
+    }
   for (const url of [n.url, n.repository])
     if (typeof url === "string" && /^https?:\/\//i.test(url) && URL.canParse(url)) link(url, url)
-
-  if (n.url && !/^https?:\/\//i.test(n.url)) box.append(el("p", "本机资料 · " + n.url))
-  if (n.candidate_source_link) box.append(el("p", "待核地址 · " + n.candidate_source_link))
+  if (n.url && !/^https?:\/\//i.test(n.url)) records.append(el("p", "本机资料 · " + n.url))
+  if (n.candidate_source_link) records.append(el("p", "待核地址 · " + n.candidate_source_link))
   const priority = {
     domain: ["problem", "principle"],
     concept: ["definition", "problem", "principle"],
@@ -952,6 +1250,42 @@ function detail(box, full = false) {
     )
       continue
     if (full && ["study", "deep", "implementation", "study_design"].includes(k)) continue
+    if (full) {
+      if (
+        [
+          "problem",
+          "principle",
+          "example",
+          "failure",
+          "inputs",
+          "outputs",
+          "steps",
+          "formula",
+          "application",
+          "symbols",
+          "core",
+          "validation",
+          "findings",
+          "contribution",
+          "limitation",
+          "limitations",
+          "baseline",
+          "targetSource",
+          "parameterUpdate",
+          "resourceCost",
+          "diagnostics",
+          "shapes",
+          "conditions",
+          "change",
+          "learning",
+        ].includes(k)
+      ) {
+        if (reading) continue
+      } else {
+        info.append(el("p", (fields[k] ?? k) + " · " + formatValue(v)))
+        continue
+      }
+    }
     if (!full && count++ >= 4) break
     box.append(el("h3", fields[k]))
     for (const value of Array.isArray(v) ? v : [v]) box.append(el("p", formatValue(value)))
@@ -963,7 +1297,7 @@ function detail(box, full = false) {
       paginate(box, children, (child) => item(child, kind(node(child))))
     }
   }
-  if (n.quiz) {
+  if (!reading && n.quiz) {
     const d = el("details")
     box.append(el("h3", "自测"), el("p", n.quiz.question))
     if (n.quiz.options) for (const option of n.quiz.options) box.append(item(option, false))
@@ -975,7 +1309,7 @@ function detail(box, full = false) {
     box.append(d)
   }
   if (full && ["models", "repository", "model_case", "research_result"].includes(typeOf(n))) {
-    box.append(el("h3", "开放状态"))
+    info.append(el("h3", "开放状态"))
     for (const [key, title] of [
       ["paper", "论文"],
       ["trainingCode", "训练代码"],
@@ -985,10 +1319,17 @@ function detail(box, full = false) {
     ]) {
       const value =
         n.openness?.[key] ?? n[{ trainingCode: "training", data: "dataset" }[key] ?? key]
-      box.append(
+      info.append(
         el("p", title + " · " + (value == null || value === "" ? "未知" : formatValue(value))),
       )
     }
+  }
+  if (full && info.childElementCount > 1) box.append(info)
+  if (reading) {
+    const more = el("details", null, "record-info")
+    more.append(el("summary", "关系、分组与来源"))
+    box.append(more)
+    box = more
   }
   const sources = new Set(n.sourceIds)
   const groups = [...new Set([...(n.domainIds ?? []), ...(n.taskIds ?? []), ...affiliations(n)])]
@@ -1045,6 +1386,9 @@ function panel() {
 const canvas = $("canvas"),
   output = $("output"),
   filters = $("filters")
+canvas.addEventListener("scroll", () => canvas.querySelector(".term-note")?.remove(), {
+  passive: true,
+})
 function svgNode(parent, tag, attrs, value) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", tag)
   for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v)
@@ -1226,12 +1570,13 @@ canvas.onkeydown = (e) => {
 }
 window.onpointerup = window.onpointercancel = () => (drag = null)
 document.onkeydown = (e) => {
-  if (e.key === "/" && e.target !== $("query")) {
+  if (document.querySelector("dialog[open]")) return
+  if (e.key === "/" && !e.target.closest("input,textarea,select")) {
     e.preventDefault()
     openIndex("find")
   }
   if (e.key === "Escape") {
-    if (state.view === 3 && history.length) $("back").click()
+    if ([3, 6, 7].includes(state.view) && history.length) $("back").click()
     else if (details) {
       details = false
       panel()
@@ -1254,36 +1599,45 @@ function render() {
     counts.set(group, (counts.get(group) ?? 0) + 1)
   }
   $("library").title = [...counts].map(([title, count]) => title + " " + count).join(" · ")
-  $("library").textContent =
-    (temporary ? "临时" : "本地") +
-    " · " +
-    (graph.v3 ? "V3" : "七表") +
-    "　" +
-    n +
-    " 项 / " +
-    (graph.v3
-      ? [...graph.rawOut.values()].reduce((sum, edges) => sum + edges.length, 0) + " 条原始关系"
-      : graph.edgeCount + " 已核关系")
+  $("library").textContent = graph.v3
+    ? (counts.get("学习节点") ?? 0) +
+      " 个知识点 · " +
+      (counts.get("导航") ?? 0) +
+      " 个入口" +
+      (temporary ? " · 临时" : "")
+    : (temporary ? "临时" : "本地") + " · 七表　" + n + " 项 / " + graph.edgeCount + " 已核关系"
   $("back").disabled = !history.length
   for (const [i, b] of [...$("tabs").children].entries())
     b.setAttribute("aria-pressed", i === state.view)
+  const activeTab = $("tabs").children[state.view]
+  if (
+    activeTab.offsetLeft + activeTab.offsetWidth >
+      $("tabs").parentElement.scrollLeft + $("tabs").parentElement.clientWidth ||
+    activeTab.offsetLeft < $("tabs").parentElement.scrollLeft
+  )
+    activeTab.scrollIntoView({ block: "nearest", inline: "nearest" })
   $("lines").setAttribute("aria-pressed", state.lines)
   $("list").setAttribute("aria-pressed", state.list)
   panel()
+  if (state.view === 3 && !state.restore && !state.startTop && $("article")) {
+    state.y = canvas.scrollTop
+    state.openBlocks = [...$("article").querySelectorAll("details")].map((d) => d.open)
+  }
   const keepScroll = state.scale || (readingView() && !state.startTop)
   const x = keepScroll ? canvas.scrollLeft : 0,
     y = keepScroll ? canvas.scrollTop : 0
-  state.startTop = false
   canvas.classList.toggle("reading", readingView())
   for (const id of ["minus", "plus", "zoom", "reset", "lines", "list"]) $(id).hidden = readingView()
   canvas.setAttribute("aria-label", names[state.view])
   panorama?.destroy()
   panorama = null
+  readingRequest?.abort()
+  refreshBody = undefined
   canvas.replaceChildren()
   filters.replaceChildren()
   output.replaceChildren()
   output.hidden = true
-  if (graph.v3)
+  if (graph.v3 && state.view !== 7)
     filters.append(
       select(
         "关系范围",
@@ -1301,7 +1655,7 @@ function render() {
       ),
     )
   $("legend").textContent = ""
-  if (state.id && state.view >= 2 && state.view !== 3) {
+  if (state.id && state.view >= 2 && ![3, 6, 7].includes(state.view)) {
     const b = button("◎ " + name(state.id), () => {
       details = true
       $("side").hidden = false
@@ -1316,6 +1670,7 @@ function render() {
     try {
       drawView({
         state,
+        isLesson,
         detail,
         readNode,
         canvas,
@@ -1363,6 +1718,7 @@ function render() {
   output.hidden = !state.list || !output.childElementCount
   const svg = canvas.querySelector("svg[data-map]")
   for (const k of ["zoom", "plus", "minus", "lines"]) $(k).disabled = !svg
+  state.startTop = false
   if (readingView()) {
     $("list").hidden = !output.childElementCount
     if (state.view === 3 && svg) $("lines").hidden = false

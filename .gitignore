@@ -22,3 +22,6 @@ quartz/cli/tui/dist/
 learning-progress*.json
 knowledgeIndex.json
 map.html
+
+# Portable browser build
+/reader/dist/

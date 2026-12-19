@@ -123,6 +123,32 @@ export function indexArticles(nodes: Map<string, Row>, articles: Article[]) {
   return pages
 }
 
+const fold = (text: string) =>
+  String(text ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .trim()
+const compact = (text: string) => text.replace(/[\s‐‑–-]+/gu, "")
+
+export function mapQuery(input: string) {
+  const text = fold(input)
+  const key = compact(text)
+  const terms = text.split(/\s+/)
+  function matches(value: string) {
+    const field = fold(value)
+    if (field.includes(text)) return true
+    if (!key) return false
+    if (terms.length > 1 && terms.every((term) => field.includes(term))) return true
+    return field.split(/\s+/).some((word) => compact(word).includes(key))
+  }
+  function exact(id: string, node: Row) {
+    return [id, node.title, node.titleEn, ...(node.aliases ?? [])].some(
+      (value) => value && (key ? compact(fold(value)) === key : fold(value) === text),
+    )
+  }
+  return { text, matches, exact }
+}
+
 export function indexGraph(
   data: Collections & { v3?: { paths: Record<string, Row[]>; evolution: Row[] } },
   articles: Article[] = [],

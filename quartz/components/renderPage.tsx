@@ -461,14 +461,6 @@ export function renderPage(
       <Head {...componentData} />
       <body data-slug={slug} data-basepath={basePath}>
         {frame.css && <style dangerouslySetInnerHTML={{ __html: frame.css }} />}
-        {Array.isArray(componentData.fileData.frontmatter?.knowledgeIds) && (
-          <>
-            <div id="quartz-map-reading" />
-            <style>{`#quartz-map-reading:target ~ #quartz-root :is(nav,aside.sidebar,.page-header,.page-footer,footer,main>hr){display:none}
-          #quartz-map-reading:target ~ #quartz-root :is(.page-body,main.center){display:block;width:100%;max-width:none;margin:0;padding:0}
-          #quartz-map-reading:target ~ #quartz-root{max-width:100%;padding:0 1rem;box-sizing:border-box}`}</style>
-          </>
-        )}
         <div id="quartz-root" class="page" data-frame={frame.name}>
           {slug !== "404" && (
             <nav aria-label="知识地图" style="text-align:right;padding:0.6rem 1rem">

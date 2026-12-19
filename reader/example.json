@@ -1,0 +1,27 @@
+{
+  "manifest.json": {
+    "id": "quartz-example-optics",
+    "name": "光与成像 · 示例知识库",
+    "version": "1.0.0",
+    "schemaVersion": 3,
+    "minReaderVersion": "1.0.0",
+    "content": "content",
+    "data": "data/v3"
+  },
+  "data/v3/domains.json": [{ "id": "optics", "name": "光学", "entry": ["aperture", "time"] }],
+  "data/v3/nodes.jsonl": "{\"id\":\"aperture\",\"domain\":\"optics\",\"type\":\"concept\",\"name_zh\":\"光圈\",\"name_en\":\"Aperture\",\"definition\":\"光圈决定镜头通光孔径的大小。\",\"example\":\"从 f/4 收到 f/5.6\",\"quiz\":{\"question\":\"光圈数变大时，孔径如何变化？\",\"answer\":\"焦距固定时，通光孔径减小。\"}}\n{\"id\":\"time\",\"domain\":\"optics\",\"type\":\"concept\",\"name_zh\":\"曝光时间\",\"name_en\":\"Exposure time\",\"definition\":\"一次曝光中传感器积累光信号的时间。\",\"example\":\"从 1/250 秒缩短到 1/500 秒\"}\n",
+  "data/v3/edges.jsonl": "{\"source\":\"aperture\",\"relation\":\"contrast\",\"target\":\"time\",\"reason\":\"一个改变单位时间的进光量，一个改变积累时间。相同曝光量下，画面的景深与运动模糊仍可能不同。\"}\n",
+  "data/v3/entities.jsonl": "",
+  "data/v3/sources.jsonl": "",
+  "data/v3/paths.json": {
+    "reading_sequences": [
+      {
+        "topic": "拍摄移动的自行车，怎样让车轮更清晰？",
+        "nodes": ["time", "aperture"],
+        "hint": "先缩短曝光时间，再看看怎样补回进光量。"
+      }
+    ]
+  },
+  "content/aperture.md": "---\ntitle: 光圈\nknowledgeIds: [aperture]\n---\n# 光圈\n\n同一束光通过大小不同的孔，落在传感器上的光量也会改变。\n\n## 为什么 f 数越小，光圈越大？\n\n光圈数 $N=f/D$，其中 f 是焦距，D 是入瞳直径。在 50 mm 焦距下，f/4 的入瞳直径为 12.5 mm，f/8 只有 6.25 mm。圆面积与直径的平方成正比，进光量约为原来的四分之一。\n\n也可以通过改变[曝光时间](time.md)补偿光量。",
+  "content/time.md": "---\ntitle: 曝光时间\nknowledgeIds: [time]\n---\n# 曝光时间\n\n假设车轮上的一个点每秒在画面里移动 1000 像素。曝光期间，它会留下多长的轨迹？\n\n| 时间 | 位移 |\n| --- | --- |\n| 1/250 秒 | 4 像素 |\n| 1/500 秒 | 2 像素 |\n\n曝光时间减半，位移也减半。要让画面保持原先的亮度，可以尝试开大[光圈](aperture.md)。"
+}

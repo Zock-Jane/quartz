@@ -1,5 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
+import { toHtml } from "hast-util-to-html"
 import { build } from "esbuild"
 import { indexArticles, indexGraph, tables, type Collections, type Article } from "../ai-map/graph"
 import type { BuildCtx } from "./util/ctx"
@@ -14,6 +15,9 @@ export const mapInputs = [
   "ai-map/graph.ts",
   "ai-map/v3.ts",
   "ai-map/map/views.js",
+  "ai-map/map/explore.js",
+  "ai-map/map/attention.js",
+  "ai-map/map/reader.js",
   "ai-map/map/page.html",
   "ai-map/map/app.js",
 ]
@@ -48,11 +52,25 @@ export async function writeMap(
   const frontend = !previous || changed.some((file) => !dataPaths.has(file))
   const refreshData = !previous || changed.some((file) => dataPaths.has(file))
   const articles: Article[] = []
+  const bodies: string[] = []
   let metadataChanged = false
-  for (const [, file] of content) {
+  for (const [tree, file] of content) {
     const d = file.data
     const ids = d.frontmatter?.knowledgeIds as string[] | undefined
     if (d.unlisted || d.encrypted || !d.slug || ids === undefined) continue
+    if (!live) {
+      const body = JSON.stringify(toHtml(tree, { allowDangerousHtml: true })).replaceAll(
+        "<",
+        "\\u003c",
+      )
+      bodies.push(
+        '<script type="application/json" id="body-' +
+          encodeURIComponent(d.slug) +
+          '">' +
+          body +
+          "</script>",
+      )
+    }
     const title = String(d.frontmatter?.title ?? d.slug)
     const old = previous?.articles[articles.length]
     if (
@@ -96,6 +114,7 @@ export async function writeMap(
   if (frontend) {
     const page = await mapPage(
       live ? JSON.stringify({ wsPort: ctx.argv.wsPort, frontend: ctx.buildId }) : json,
+      bodies,
     )
     await fs.writeFile(path.join(output, reserved[0]), page)
   }
@@ -112,7 +131,7 @@ export async function writeMap(
   return "rebuild"
 }
 
-async function mapPage(json: string) {
+async function mapPage(json: string, bodies: string[]) {
   const bundle = await build({
     entryPoints: ["ai-map/map/app.js"],
     write: false,
@@ -122,6 +141,7 @@ async function mapPage(json: string) {
     platform: "browser",
   })
   return (await fs.readFile("ai-map/map/page.html", "utf8"))
+    .replace("<!--BODIES-->", () => bodies.join(""))
     .replace("<!--DATA-->", () => json.replaceAll("<", "\\u003c"))
     .replace("<!--APP-->", () => bundle.outputFiles[0].text)
 }

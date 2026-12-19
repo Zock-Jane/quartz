@@ -1,0 +1,18 @@
+{
+  "name": "quartz-local-reader",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "marked": "15.0.12",
+    "yaml": "2.8.2",
+    "katex": "0.16.27"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
